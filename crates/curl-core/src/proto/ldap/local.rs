@@ -19,7 +19,7 @@ use crate::deliver::{Directions, Pipeline, Reach};
 use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::ldap::{
     Answer, Code, Entries, Local, LocalSession, LocalUrl, Mech, NoName, OpenLdapSession, Opened,
-    OwnFailure, RequireCert, UrlError, Version, WinBind, WinLdapSession,
+    OwnFailure, RequireCert, StartTls, UrlError, Version, WinBind, WinLdapSession,
 };
 use crate::multi::Host;
 use crate::multi::state::StepCx;
@@ -539,8 +539,10 @@ impl Request {
     }
 
     /// Upgrade OpenLDAP's session to TLS, the peer checked as the
-    /// connection's TLS settings say; refused, the exchange goes on in the
-    /// clear if TLS is only tried (`ldap_do_starttls`).
+    /// connection's TLS settings say; declined by the server, the exchange
+    /// goes on in the clear if TLS is only tried (`ldap_do_starttls`). A
+    /// handshake that failed, or a peer that did not verify, ends it: the
+    /// login does not go to who could not show who it is.
     fn start_tls<H: Host>(
         &self,
         cx: &mut StepCx<'_, H>,
@@ -564,16 +566,20 @@ impl Request {
         };
         self.give_require_cert(cx, s, require)?;
         self.give_tls_context(cx, s)?;
-        let rc = s.start_tls();
+        let started = s.start_tls();
+        let (StartTls::Declined(rc) | StartTls::Failed(rc)) = started else {
+            cx.report_mut().set_reply_code(Code::SUCCESS.0);
+            return Ok(());
+        };
         cx.report_mut().set_reply_code(rc.0);
-        if rc != Code::SUCCESS && use_ssl != UseSsl::Try {
-            return Err(trace::fail_with(
-                cx,
-                self.mapped(rc, ErrorKind::UseSslFailed),
-                &[b"LDAP local: StartTLS failed: ", self.library.describe(rc)],
-            ));
+        if matches!(started, StartTls::Declined(_)) && use_ssl == UseSsl::Try {
+            return Ok(());
         }
-        Ok(())
+        Err(trace::fail_with(
+            cx,
+            self.mapped(rc, ErrorKind::UseSslFailed),
+            &[b"LDAP local: StartTLS failed: ", self.library.describe(rc)],
+        ))
     }
 
     /// Set OpenLDAP's session to speak TLS from the start, checking the

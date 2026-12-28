@@ -105,9 +105,9 @@ witness: curl-core proto::ldap::local::tests::an_ldaps_session_speaks_tls_from_t
 file: crates/curl-core/src/proto/ldap/local.rs
 witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_upgrades_the_session
 --- old
-        if rc != Code::SUCCESS && use_ssl != UseSsl::Try {
+        if matches!(started, StartTls::Declined(_)) && use_ssl == UseSsl::Try {
 --- new
-        if false {
+        if matches!(started, StartTls::Declined(_)) {
 
 === a STARTTLS session does not demand the peer's certificate verify
 file: crates/curl-core/src/proto/ldap/local.rs
@@ -115,12 +115,12 @@ witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_upgrades_t
 --- old
         self.give_require_cert(cx, s, require)?;
         self.give_tls_context(cx, s)?;
-        let rc = s.start_tls();
+        let started = s.start_tls();
 --- new
         self.give_require_cert(cx, s, RequireCert::Never)?;
         let _ = require;
         self.give_tls_context(cx, s)?;
-        let rc = s.start_tls();
+        let started = s.start_tls();
 
 === a search that takes the transfer's time is not given up
 file: crates/curl-core/src/proto/ldap/local.rs
@@ -260,3 +260,19 @@ witness: curl-ldap local::tests::messages_held_below_come_one_at_a_time
 is_some_and(|m| m.pace.holds())
 --- new
 is_some_and(|m| m.pace.holds() && false)
+
+=== a STARTTLS that failed goes on in the clear where TLS is only tried
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_upgrades_the_session
+--- old
+        if matches!(started, StartTls::Declined(_)) && use_ssl == UseSsl::Try {
+--- new
+        if use_ssl == UseSsl::Try {
+
+=== a handshake that failed is taken for a server that declined
+file: crates/curl-ldap/src/local.rs
+witness: curl-ldap local::tests::starttls_declined_is_told_from_starttls_failed
+--- old
+            code if code.0 > 0 => StartTls::Declined(code),
+--- new
+            code if code.0 != 0 => StartTls::Declined(code),

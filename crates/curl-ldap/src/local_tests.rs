@@ -188,6 +188,48 @@ fn an_answer_is_waited_for_as_long_as_it_is_let() {
     server.join().unwrap();
 }
 
+/// A server that declines STARTTLS is told apart from one that takes it
+/// and then speaks no TLS, or goes: only the first leaves a connection to
+/// go on with.
+#[test]
+fn starttls_declined_is_told_from_starttls_failed() {
+    let (port, server) = serve(|op, id| match op {
+        0x77 => vec![ldap_message(id, &result_op(0x78, 52, b""))],
+        _ => Vec::new(),
+    });
+    let mut session = open(port);
+    session.set_version(Version::V3);
+    assert_eq!(session.start_tls(), StartTls::Declined(Code(52)));
+    drop(session);
+    server.join().unwrap();
+
+    for after in [
+        &b"no TLS record at all, and long enough to be read"[..],
+        b"",
+    ] {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            use std::io::Write as _;
+            let (mut s, _) = curl_core::test_server::accept(&listener);
+            let (op, content) = read_message(&mut s).unwrap();
+            assert_eq!(op, 0x77);
+            s.write_all(&ldap_message(id_of(&content), &result_op(0x78, 0, b"")))
+                .unwrap();
+            // The hello, its answer, and the end.
+            let mut hello = [0; 5];
+            std::io::Read::read_exact(&mut s, &mut hello).unwrap();
+            s.write_all(after).unwrap();
+        });
+        let mut session = open(port);
+        session.set_version(Version::V3);
+        let came = session.start_tls();
+        assert!(matches!(came, StartTls::Failed(_)), "{came:?}");
+        drop(session);
+        server.join().unwrap();
+    }
+}
+
 /// A server that answers each request with `notices` bytes or so nobody
 /// asked for (message 0), then `answer`'s; it stops as the client goes.
 fn floods(notices: usize, answer: fn(u8, u8) -> Vec<u8>) -> (u16, std::thread::JoinHandle<()>) {
@@ -232,7 +274,14 @@ fn a_server_that_floods_a_call_fails_it() {
             |s| s.sasl_bind(Mech::Sasl(b"X"), None).0,
             Code::SUCCESS,
         ),
-        ("starttls", |s| s.start_tls(), Code(52)),
+        (
+            "starttls",
+            |s| match s.start_tls() {
+                StartTls::Declined(code) | StartTls::Failed(code) => code,
+                StartTls::Up => Code::SUCCESS,
+            },
+            Code(52),
+        ),
         (
             "whole",
             |s| s.search_whole(&search()).map_or_else(|c| c, |(c, _)| c),

@@ -39,7 +39,7 @@ struct World {
     /// Messages come before the first entry that are none.
     others: usize,
     /// What STARTTLS comes to.
-    start_tls: Code,
+    start_tls: StartTls,
     /// What a new TLS context comes to.
     tls_context: Result<(), Code>,
     /// What naming a CA file gives.
@@ -70,7 +70,7 @@ impl Default for World {
             stalls: false,
             entries: Vec::new(),
             others: 0,
-            start_tls: Code::SUCCESS,
+            start_tls: StartTls::Up,
             tls_context: Ok(()),
             ca_file: Ok(()),
             mechs: Ok(Vec::new()),
@@ -213,7 +213,7 @@ impl OpenLdapSession for FakeSession {
         self.0.lock().unwrap().tls_context
     }
 
-    fn start_tls(&mut self) -> Code {
+    fn start_tls(&mut self) -> StartTls {
         self.call("starttls".into());
         self.0.lock().unwrap().start_tls
     }
@@ -800,19 +800,43 @@ fn tls_asked_for_over_ldap_upgrades_the_session() {
         ["require Demand", "tls context", "starttls"]
     );
 
-    for (code, ssl, kind) in [
-        (52, UseSsl::All, Some(ErrorKind::UseSslFailed)),
-        (52, UseSsl::Control, Some(ErrorKind::UseSslFailed)),
-        (2, UseSsl::All, Some(ErrorKind::UnsupportedProtocol)),
-        (52, UseSsl::Try, None),
+    // Declined, the exchange goes on if TLS is only tried; failed, never.
+    let (declined, failed) = (StartTls::Declined, StartTls::Failed);
+    for (came, ssl, kind) in [
+        (
+            declined(Code(52)),
+            UseSsl::All,
+            Some(ErrorKind::UseSslFailed),
+        ),
+        (
+            declined(Code(52)),
+            UseSsl::Control,
+            Some(ErrorKind::UseSslFailed),
+        ),
+        (
+            declined(Code(2)),
+            UseSsl::All,
+            Some(ErrorKind::UnsupportedProtocol),
+        ),
+        (declined(Code(52)), UseSsl::Try, None),
+        (
+            failed(Code(-11)),
+            UseSsl::Try,
+            Some(ErrorKind::UseSslFailed),
+        ),
+        (
+            failed(Code(-11)),
+            UseSsl::All,
+            Some(ErrorKind::UseSslFailed),
+        ),
     ] {
-        let ran = run(URL, true, |w| w.start_tls = Code(code), asks(ssl, false));
+        let ran = run(URL, true, |w| w.start_tls = came, asks(ssl, false));
         let said = ran.said.contains("LDAP local: StartTLS failed: Other\n");
         let bound = ran.calls.iter().any(|c| c.starts_with("bind"));
         assert_eq!(
             (ran.result, said, bound),
             (kind.map_or(Ok(()), Err), kind.is_some(), kind.is_none()),
-            "{code} {ssl:?}"
+            "{came:?} {ssl:?}"
         );
     }
 }

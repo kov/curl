@@ -16,7 +16,7 @@ use std::time::Duration;
 use curl_alloc::{OutOfMemory, TryVec as _};
 use curl_core::ldap::{
     Answer, Attribute, Code, Entries, Local, LocalCalls, LocalSession, LocalUrl, Mech, MsgId,
-    NoName, OpenLdapSession, Opened, OwnFailure, RequireCert, Search, UrlError, Version,
+    NoName, OpenLdapSession, Opened, OwnFailure, RequireCert, Search, StartTls, UrlError, Version,
 };
 
 use crate::common::{self, CSearch, Pace, bytes, scope_number, terminated};
@@ -337,12 +337,19 @@ impl OpenLdapSession for Session {
         checked(self.set_int(sys::LDAP_OPT_X_TLS_NEWCTX, 0))
     }
 
-    fn start_tls(&mut self) -> Code {
+    fn start_tls(&mut self) -> StartTls {
         let rc = self.metered(|ld| {
             // SAFETY: a live session, and no controls.
             unsafe { sys::ldap_start_tls_s(ld, ptr::null_mut(), ptr::null_mut()) }
         });
-        self.code(rc)
+        match self.code(rc) {
+            Code::SUCCESS => StartTls::Up,
+            // A server's codes are positive; the library's own, of which a
+            // handshake's failure is one, are not. One no server may send
+            // is no answer.
+            code if code.0 > 0 => StartTls::Declined(code),
+            code => StartTls::Failed(code),
+        }
     }
 
     fn simple_bind(&mut self, user: Option<&[u8]>, password: Option<&[u8]>) -> Code {

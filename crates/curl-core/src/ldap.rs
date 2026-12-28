@@ -268,6 +268,21 @@ pub trait Local: fmt::Debug + Send + Sync {
     fn open(&self, host: &[u8], port: u16, secured: bool) -> Result<LocalSession, Opened>;
 }
 
+/// What came of asking the server to go on in TLS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum StartTls {
+    /// The connection speaks TLS.
+    Up,
+    /// The server answered that it does not, with its code: the
+    /// connection goes on as it was.
+    Declined(Code),
+    /// Anything else, a handshake that failed or a peer that did not
+    /// verify among it, with the library's code: the connection is not to
+    /// be used.
+    Failed(Code),
+}
+
 /// What a code of a [`Local`] library's own says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnFailure {
@@ -447,7 +462,7 @@ pub trait OpenLdapSession: LocalCalls {
     /// would otherwise stand for.
     fn new_tls_context(&mut self) -> Result<(), Code>;
     /// Connect and upgrade the connection to TLS (`ldap_start_tls_s`).
-    fn start_tls(&mut self) -> Code;
+    fn start_tls(&mut self) -> StartTls;
     /// Bind simply as `user` with `password`, none for none, the
     /// connection made first if it is not yet (`ldap_simple_bind_s`): the
     /// library's or the server's code.

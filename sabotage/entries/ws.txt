@@ -496,3 +496,12 @@ witness: curl-core proto::http::tests::ws::a_request_asked_chunked_sends_its_las
             (Some(body), None) => body.read(cx, dest, pausable, trailer_block),
 --- new
             (Some(_), None) => Err(ErrorKind::SendError),
+
+=== a read past the frame it started is cut to the frame
+file: crates/curl-core/src/upload/chain.rs
+witness: curl-core proto::http::tests::ws::a_read_past_the_frame_it_starts_fails
+features: test-util
+--- old
+            if n < read {
+--- new
+            if n > read {

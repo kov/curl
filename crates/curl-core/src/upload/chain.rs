@@ -118,6 +118,19 @@ impl WsFrames {
                 Component::Read,
                 format_args!("cr_ws_read, added {read} payload, len={n}"),
             );
+            if n < read {
+                // The frame the application started as it was read is
+                // shorter than what it gave with it: the rest is in no
+                // frame, and must not be passed over.
+                let kind = trace::fail(
+                    cx,
+                    ErrorKind::ReadError,
+                    format_args!(
+                        "[WS] read function returned {read} bytes for a frame with {n} left"
+                    ),
+                );
+                return self.traced(cx, len, Err(kind));
+            }
         }
         let n = ws_of(cx).sendbuf_mut().read(&mut dest[..len]);
         if self.read_eos && ws_of(cx).sendbuf_mut().is_empty() {

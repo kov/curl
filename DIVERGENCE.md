@@ -21,6 +21,12 @@ so: weaknesses kept because C has them.
   to 0 and acknowledges the options again, so the server's next block 1 is written a second
   time, and the transfer succeeds with a file that is not the server's. Run on the C build
   too. Pinned by `an_oack_after_a_block_is_ignored` (`crates/curl-core/src/proto/tftp/tests.rs`).
+- **A WebSocket upload whose read function gives more than the frame it started fails.** A
+  read function that starts a frame of a length (`curl_ws_start_frame`) and returns more bytes
+  than are left of it fails the transfer with `CURLE_READ_ERROR` (26), saying how many of
+  each. C's `cr_ws_read` puts what fits in the frame, drops the rest, and says nothing. Not
+  run on C. Pinned by `a_read_past_the_frame_it_starts_fails`
+  (`crates/curl-core/src/proto/http/tests/ws.rs`).
 - **An upload that cannot be read fails.** `curl -T dir URL`, or any upload whose file fails a
   read, exits 26 (`CURLE_READ_ERROR`). C's tool takes the failed read for the end of the file,
   sends what it has (nothing, for a directory) and exits 0. A sample of 161 shell scripts on

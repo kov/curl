@@ -181,9 +181,9 @@ fn a_request_asked_chunked_sends_its_last_chunk_and_switches() {
 }
 
 /// A read handler that starts a text frame of what it reads, the
-/// frame's whole length named first (`curl_ws_start_frame`), keeping
+/// frame's length, `.2`, named first (`curl_ws_start_frame`), keeping
 /// what `curl_ws_meta` said as it first read.
-struct Framing(crate::test_cell::Cell<bool>, MetaSaid);
+struct Framing(crate::test_cell::Cell<bool>, MetaSaid, u64);
 
 /// What `curl_ws_meta` said to a handler.
 type MetaSaid = Arc<curl_alloc::Lock<Option<Option<crate::ws::Meta>>>>;
@@ -199,7 +199,7 @@ impl crate::handler::ReadHandler for Framing {
             kind: Some(crate::ws::FrameKind::Text),
             more: false,
         };
-        cx.ws_start_frame(text, 5).unwrap();
+        cx.ws_start_frame(text, self.2).unwrap();
         buf[..5].copy_from_slice(b"hello");
         crate::handler::Read::Data(std::num::NonZeroUsize::new(5).unwrap())
     }
@@ -218,7 +218,7 @@ fn a_read_handler_starts_its_own_frame() {
         o.set_url(Some(url.as_bytes())).unwrap();
         o.method = Method::Upload;
         o.upload = UploadSource::Read {
-            handler: Handler::read(Framing(crate::test_cell::Cell::new(false), said.clone()))
+            handler: Handler::read(Framing(crate::test_cell::Cell::new(false), said.clone(), 5))
                 .unwrap(),
             rewind: None,
             size: None,
@@ -227,6 +227,37 @@ fn a_read_handler_starts_its_own_frame() {
     assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
     assert_eq!(unmasked(frames_sent(&ran)), (0x81, b"hello".to_vec()));
     assert_eq!(*said.lock().unwrap(), Some(Some(Meta::Nothing)));
+}
+
+/// A read handler that gives more bytes than the frame it starts is long
+/// fails the transfer, saying so, with nothing of it sent. C sends the
+/// frame's, loses the rest and ends in success.
+#[test]
+fn a_read_past_the_frame_it_starts_fails() {
+    let (mut m, talk) = upload_server(1);
+    let ran = get(&mut m, "/", talk, |o| {
+        let url = format!("ws://127.0.0.1:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.method = Method::Upload;
+        let framing = Framing(crate::test_cell::Cell::new(false), MetaSaid::default(), 3);
+        o.upload = UploadSource::Read {
+            handler: Handler::read(framing).unwrap(),
+            rewind: None,
+            size: None,
+        };
+    });
+    assert_eq!(
+        ran.result,
+        Err(ErrorKind::ReadError),
+        "{:#?}",
+        ran.seen.text()
+    );
+    assert_eq!(frames_sent(&ran), b"");
+    let failure = ran.easy.report().failure().map(<[u8]>::to_vec);
+    assert_eq!(
+        failure.as_deref(),
+        Some(&b"[WS] read function returned 5 bytes for a frame with 3 left"[..])
+    );
 }
 
 /// A write and what `curl_ws_meta` said of it.

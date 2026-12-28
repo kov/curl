@@ -225,6 +225,25 @@ file or a remote handle (`file:`'s upload, an SFTP file, libssh2's SCP channel) 
 with `proto::closed::Closed`: the step that ends the transfer as done takes it, and a broken
 transfer's close is let go of by name (`Closed::let_go`).
 
+### An exchange ends when its awaited end is seen
+
+An early goodbye, an answer still owed and a decoder never told of the end each look like an
+exchange with nothing left to do. Success is made from the value only the awaited end gives (the
+last reply, the final chunk, the decoder's own end), matched on what was awaited and what came
+together, so a peer that ends sooner is an error and not a short success.
+
+### Backends share a rule by sharing its code
+
+A limit, a check or a safe write that holds for every backend, or for every path to one end,
+lives in the layer they all pass through, so that one added later cannot omit it. Where one
+backend must hold it alone, the test of it runs on each.
+
+### Where the build trusts by default is said for that alone
+
+The builder's environment, the files of the machine that builds and a feature's side effect are
+not a choice of whom to trust. A default trust store comes from a setting made for it and nothing
+else, and a combination of features that cannot honour it does not compile.
+
 ### One question, one answer
 
 Two methods that answer halves of one question drift apart as layers override one and not the
@@ -247,7 +266,8 @@ returns the protocol to speak, and no backend sets one itself.
 
 A protection refused is not tried again with less. A second, looser try names the one failure it
 is for, and every other failure ends the attempt: a host name IDNA refused was converted again by
-older rules, and a login went on when NTLM could not be ruled out.
+older rules, and a login went on when NTLM could not be ruled out. Nor is it passed over: a
+setting that narrows whom to trust or which way to go is applied, or the transfer fails.
 
 ### A library's behaviour inside a call is tested, not assumed
 

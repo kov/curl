@@ -969,7 +969,15 @@ fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> Tr
         .as_ref()
         .and_then(|p| p.socks(&origin))
         .is_some_and(|leg| leg.version.is_v5());
-    let cold = match route_cold(cx, &mut proto, socks5) {
+    let haproxy = match haproxy(cx.easy().options()) {
+        Ok(haproxy) => haproxy,
+        Err(crate::options::NotAnAddress) => {
+            let why = [&b"The PROXY protocol's client address is not an IP address"[..]];
+            let kind = trace::fail_with(cx, ErrorKind::BadFunctionArgument, &why);
+            return TransferState::Init.fail(kind);
+        }
+    };
+    let cold = match route_cold(cx, &mut proto, socks5, haproxy) {
         Ok(cold) => cold,
         Err(OutOfMemory) => return TransferState::Init.fail(ErrorKind::OutOfMemory),
     };
@@ -1030,6 +1038,7 @@ fn route_cold<H: Host>(
     cx: &mut StepCx<'_, H>,
     proto: &mut ProtoState,
     socks5: bool,
+    haproxy: Option<crate::conn::Haproxy>,
 ) -> Result<Option<TryArc<crate::conn::RouteCold>>, OutOfMemory> {
     let options = cx.easy().options();
     let local = options.sockets.local.try_clone()?;
@@ -1095,7 +1104,7 @@ fn route_cold<H: Host>(
         ssh: proto.take_ssh_setup(),
         login_setup,
         login_options,
-        haproxy: haproxy(options),
+        haproxy,
         socks: socks5.then(|| {
             let auth = options.proxy.socks5_auth;
             crate::conn::SocksSetup {
@@ -1113,7 +1122,9 @@ fn route_cold<H: Host>(
 
 /// The PROXY protocol's line a connection made for the transfer sends,
 /// if it sends one.
-fn haproxy(options: &crate::options::Options) -> Option<crate::conn::Haproxy> {
+fn haproxy(
+    options: &crate::options::Options,
+) -> Result<Option<crate::conn::Haproxy>, crate::options::NotAnAddress> {
     // Every option by name, so that one added does not compile until it
     // is said to set the connection up or not.
     let crate::options::Proxy {
@@ -1121,9 +1132,11 @@ fn haproxy(options: &crate::options::Options) -> Option<crate::conn::Haproxy> {
         haproxy_client_ip,
         ..
     } = &*options.proxy;
-    haproxy.then_some(crate::conn::Haproxy {
-        client: *haproxy_client_ip,
-    })
+    if !*haproxy {
+        return Ok(None);
+    }
+    let client = haproxy_client_ip.transpose()?;
+    Ok(Some(crate::conn::Haproxy { client }))
 }
 
 /// A copy of `bytes`.

@@ -6787,7 +6787,10 @@ fn proxy_options_are_checked_as_in_c() {
     let haproxy = |c| {
         options(c, |o| {
             let ip = o.proxy.haproxy_client_ip;
-            (o.proxy.haproxy, ip.map(|ip| ip.as_bytes().to_vec()))
+            (
+                o.proxy.haproxy,
+                ip.map(|ip| ip.map(|ip| ip.as_bytes().to_vec())),
+            )
         })
     };
     assert_eq!(
@@ -6798,14 +6801,16 @@ fn proxy_options_are_checked_as_in_c() {
         ),
         CURLE_OK
     );
-    assert_eq!(haproxy(c), (true, Some(b"1.2.3.4".to_vec())));
-    // What is no address is refused, and the one set stays.
+    assert_eq!(haproxy(c), (true, Some(Ok(b"1.2.3.4".to_vec()))));
+    // What is no address is set as that, in place of the one set (test
+    // 1521), for the transfer to fail on.
     for bad in [c"", c"1.2.3.4\r\nGET / HTTP/1.1", c"1.2.3.4 5.6.7.8"] {
         assert_eq!(
             pointer(c, ffi::CURLOPT_HAPROXY_CLIENT_IP, bad.as_ptr().cast_mut()),
-            CURLE_BAD_FUNCTION_ARGUMENT
+            CURLE_OK
         );
-        assert_eq!(haproxy(c), (true, Some(b"1.2.3.4".to_vec())), "{bad:?}");
+        let not = Err(curl_core::options::NotAnAddress);
+        assert_eq!(haproxy(c), (true, Some(not)), "{bad:?}");
     }
     long(c, ffi::CURLOPT_HAPROXYPROTOCOL, 1);
     assert_eq!(

@@ -1162,10 +1162,9 @@ fn apply(
         }
         (ffi::CURLOPT_HAPROXY_CLIENT_IP, Ptr(p)) => {
             // SAFETY: as above.
-            let ip = match unsafe { owned(p) }? {
-                None => None,
-                Some(ip) => Some(curl_core::options::ClientIp::parse(&ip).ok_or(Refused::Bad)?),
-            };
+            let ip = unsafe { owned(p) }?;
+            // One that is no address is set, for the transfer to fail on.
+            let ip = ip.map(|ip| curl_core::options::ClientIp::parse(&ip));
             // Setting one turns the protocol on, clearing it off.
             let on = ip.is_some();
             options.proxy.set(|g| &mut g.haproxy_client_ip, ip)?;

@@ -2960,8 +2960,7 @@ fn proxy_setopts(s: &mut Setopt<'_>, op: &Operation<'_>, claims: Claims) -> Resu
         s.str("CURLOPT_HAPROXY_CLIENT_IP", Some(ip), |o| {
             let p = o.proxy.make_mut().map_err(oom)?;
             p.haproxy = true;
-            let ip = options::ClientIp::parse(ip).ok_or(ErrorKind::BadFunctionArgument)?;
-            p.haproxy_client_ip = Some(ip);
+            p.haproxy_client_ip = Some(options::ClientIp::parse(ip));
             Ok(())
         })?;
     }

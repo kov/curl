@@ -1350,7 +1350,7 @@ pub(crate) fn apply<'a>(
             if ip.is_empty() {
                 return Err(ParamError::BlankString);
             }
-            if curl_core::options::ClientIp::parse(ip).is_none() {
+            if curl_core::options::ClientIp::parse(ip).is_err() {
                 return Err(ParamError::BadUse);
             }
             line.current().haproxy_clientip = Some(ip);

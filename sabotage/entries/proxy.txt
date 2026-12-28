@@ -344,10 +344,18 @@ file: crates/curl-core/src/options/mod.rs
 witness: curl-core options::tests::a_client_s_address_is_an_address_alone
 --- old
             .parse::<std::net::IpAddr>()
-            .ok()?;
+            .map_err(|_| NotAnAddress)?;
 --- new
             .parse::<std::net::IpAddr>()
             .ok();
+
+=== what is no client's address is left out of the PROXY line
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_proxy_line_naming_no_address_fails_the_transfer
+--- old
+    let client = haproxy_client_ip.transpose()?;
+--- new
+    let client = haproxy_client_ip.and_then(Result::ok);
 
 === the PROXY line's family is not the socket's
 file: crates/curl-core/src/multi/state/haproxy.rs

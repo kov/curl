@@ -514,22 +514,27 @@ pub struct ClientIp {
     len: u8,
 }
 
+/// What was given for a client's address is not one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotAnAddress;
+
 impl ClientIp {
     /// The longest address: IPv6's six groups, then an IPv4 address.
     const MOST: usize = 45;
 
-    /// `text` if it is an address; none otherwise.
-    pub fn parse(text: &[u8]) -> Option<ClientIp> {
+    /// `text`, if it is an address.
+    pub fn parse(text: &[u8]) -> Result<ClientIp, NotAnAddress> {
         std::str::from_utf8(text)
-            .ok()?
+            .map_err(|_| NotAnAddress)?
             .parse::<std::net::IpAddr>()
-            .ok()?;
+            .map_err(|_| NotAnAddress)?;
         let mut kept = ClientIp {
             text: [0; ClientIp::MOST],
-            len: u8::try_from(text.len()).ok()?,
+            len: u8::try_from(text.len()).map_err(|_| NotAnAddress)?,
         };
-        kept.text.get_mut(..text.len())?.copy_from_slice(text);
-        Some(kept)
+        let room = kept.text.get_mut(..text.len()).ok_or(NotAnAddress)?;
+        room.copy_from_slice(text);
+        Ok(kept)
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -615,7 +620,9 @@ pub struct Proxy {
     pub haproxy: bool,
     /// The address it says, as source and destination both, in place of
     /// the connection's (`CURLOPT_HAPROXY_CLIENT_IP`).
-    pub haproxy_client_ip: Option<ClientIp>,
+    /// What is no address may be set, and fails the transfer that would
+    /// say it.
+    pub haproxy_client_ip: Option<Result<ClientIp, NotAnAddress>>,
     /// How an HTTPS proxy's TLS is set up and the proxy checked
     /// (`CURLOPT_PROXY_SSL_VERIFYPEER`, `CURLOPT_PROXY_CAINFO` and the
     /// rest, C's `set.proxy_ssl`). Of its options, the ones C keeps on the
@@ -3947,7 +3954,6 @@ mod tests {
         assert!(copy.connect_to.iter().eq([&b"::b:2"[..]]));
     }
 
-    /// A copy keeps the mail's sender, recipients and submitter.
     /// A client's address is an address's text, kept as given, and nothing
     /// beside it.
     #[test]
@@ -3974,10 +3980,12 @@ mod tests {
             b"unknown",
             b"\xff",
         ] {
-            assert_eq!(ClientIp::parse(text), None, "{}", text.escape_ascii());
+            let read = ClientIp::parse(text);
+            assert_eq!(read, Err(NotAnAddress), "{}", text.escape_ascii());
         }
     }
 
+    /// A copy keeps the mail's sender, recipients and submitter.
     #[test]
     fn a_copy_keeps_the_mail_options() {
         let mut o = Options::default();

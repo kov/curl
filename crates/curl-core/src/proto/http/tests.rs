@@ -6820,7 +6820,7 @@ fn a_connection_is_reused_only_by_a_transfer_asking_its_proxy_line() {
         move |o: &mut Options| {
             let p = o.proxy.make_mut().unwrap();
             p.haproxy = line;
-            p.haproxy_client_ip = client.map(|c| ClientIp::parse(c.as_bytes()).unwrap());
+            p.haproxy_client_ip = client.map(|c| ClientIp::parse(c.as_bytes()));
         }
     };
     let cases = [
@@ -6918,12 +6918,29 @@ fn the_proxy_protocol_s_line_says_the_address_given() {
         let (mut m, talk, _) = server(&[OK], false);
         let ran = get(&mut m, "/", talk, |o| {
             o.proxy.make_mut().unwrap().haproxy = true;
-            o.proxy.make_mut().unwrap().haproxy_client_ip = ClientIp::parse(ip.as_bytes());
+            o.proxy.make_mut().unwrap().haproxy_client_ip = Some(ClientIp::parse(ip.as_bytes()));
         });
         let (line, _) = first_line(&ran.request);
         let want = format!("PROXY {family} {ip} {ip} ");
         assert!(line.starts_with(&want), "{line}");
         assert!(line.ends_with(&format!(" {PORT}\r\n")), "{line}");
+    }
+}
+
+/// What was set as the client's address and is none fails a transfer that
+/// would say it, before it connects; one without the line runs.
+#[test]
+fn a_proxy_line_naming_no_address_fails_the_transfer() {
+    use crate::options::ClientIp;
+    for (line, result) in [(true, Err(ErrorKind::BadFunctionArgument)), (false, Ok(()))] {
+        let (mut m, talk, _) = server(&[OK], false);
+        let ran = get(&mut m, "/", talk, |o| {
+            let p = o.proxy.make_mut().unwrap();
+            p.haproxy = line;
+            p.haproxy_client_ip = Some(ClientIp::parse(b"1.2.3.4\r\nGET /"));
+        });
+        assert_eq!(ran.result, result);
+        assert_eq!(ran.request.is_empty(), line);
     }
 }
 

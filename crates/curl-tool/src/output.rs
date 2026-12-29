@@ -201,16 +201,26 @@ impl ServerNamed {
 pub(crate) struct FromHeader {
     /// `--output-dir`, which the name goes in.
     pub(crate) dir: Option<Vec<u8>>,
-    /// Header lines to show, held until the file is named (`headlist`).
+    /// Header lines to show, held until the file is named (`headlist`),
+    /// and `body` after them.
     held: Vec<Vec<u8>>,
-    /// The response said its `Content-Disposition:` comes as a trailer,
-    /// after the body: the name from the URL is not final as the body
-    /// starts, and opening it must not empty a file that is there.
+    /// Bytes held of the body of a response that is to be tried again. The
+    /// next may name another file, so this one is not emptied for it.
+    body: usize,
+    /// Another attempt may follow this one.
+    again: bool,
+    /// And would, the last response's status being one that may pass.
+    passing: bool,
+    /// The name from the URL is not final as the file is opened, which
+    /// must not empty one that is there: the response said its
+    /// `Content-Disposition:` comes as a trailer, after the body, or its
+    /// body, to be tried again, is too long to hold.
     late: bool,
 }
 
 impl FromHeader {
-    pub(crate) fn new(dir: Option<&[u8]>) -> Result<FromHeader, OutOfMemory> {
+    /// One in `dir`, `again` if another attempt may follow the first.
+    pub(crate) fn new(dir: Option<&[u8]>, again: bool) -> Result<FromHeader, OutOfMemory> {
         let dir = match dir {
             Some(dir) => {
                 let mut owned = Vec::new();
@@ -222,6 +232,9 @@ impl FromHeader {
         Ok(FromHeader {
             dir,
             held: Vec::new(),
+            body: 0,
+            again,
+            passing: false,
             late: false,
         })
     }
@@ -643,6 +656,23 @@ pub(crate) fn is_http(protocol: Option<Protocol>) -> bool {
     matches!(protocol, Some(Protocol::Http | Protocol::Https))
 }
 
+/// Say that an attempt's `bytes` are dropped, for the next.
+fn note_thrown_away(msgs: Messages, bytes: u64) {
+    if let Ok(n) = curl_alloc::try_format(format_args!("{bytes}")) {
+        msgs.note(&[b"Throwing away ", n.as_bytes(), b" bytes"]);
+    }
+}
+
+/// Whether `--retry` takes an HTTP response of this status for a failure
+/// that may pass (`retrycheck`).
+pub(crate) fn may_pass(code: i32) -> bool {
+    matches!(code, 408 | 429 | 500 | 502 | 503 | 504 | 522 | 524)
+}
+
+/// The most held of a body that is to be tried again: a longer one goes to
+/// the file, if none of its name is there.
+const HELD_BODY: usize = 1024 * 1024;
+
 /// The most names tried for a file not to clobber (`MAX_CLOBBER_ATTEMPTS`).
 const MAX_CLOBBER: u32 = 9999;
 
@@ -965,11 +995,19 @@ impl Stream {
         Some(end)
     }
 
-    /// Drop what was written to a regular file, for the next attempt to
-    /// write again (`retrycheck`). Standard output and what cannot be
-    /// truncated keep it. False if the file could not be truncated; said
-    /// already.
+    /// Drop what is held of a body, or was written to a regular file, for
+    /// the next attempt to write again (`retrycheck`). Standard output and
+    /// what cannot be truncated keep it. False if the file could not be
+    /// truncated; said already.
     pub(crate) fn throw_away(&mut self) -> bool {
+        if let Some(from) = &mut self.name_from_header {
+            from.held.clear();
+            let body = std::mem::take(&mut from.body);
+            if body > 0 {
+                note_thrown_away(self.msgs, body as u64);
+                return true;
+            }
+        }
         let Target::File {
             file: Some(file), ..
         } = &mut self.target
@@ -992,10 +1030,7 @@ impl Stream {
         }
         // Unchecked, as in C: a failure shows in the truncation.
         let _ = file.flush();
-        if let Ok(n) = curl_alloc::try_format(format_args!("{}", self.bytes)) {
-            self.msgs
-                .note(&[b"Throwing away ", n.as_bytes(), b" bytes"]);
-        }
+        note_thrown_away(self.msgs, self.bytes);
         // The debug test build fails it on request.
         let fail = cfg!(feature = "debug-hooks") && curl_os::env::is_set(b"CURL_DBG_TRUNCATE_FAIL");
         if fail
@@ -1119,7 +1154,17 @@ impl Stream {
         if matches!(self.target, Target::Null) {
             return Write::Accepted;
         }
+        if self.holds(body) {
+            return match self.hold(body) {
+                Ok(()) => Write::Accepted,
+                Err(OutOfMemory) => Write::Fail,
+            };
+        }
         if !self.create() {
+            // Said once: what is held is not tried again at the end.
+            if let Some(from) = &mut self.name_from_header {
+                from.body = 0;
+            }
             return Write::Fail;
         }
         if self.terminal && self.bytes < BINARY_CHECK && !self.binary_ok && body.contains(&0) {
@@ -1242,6 +1287,9 @@ impl Stream {
         // after one: the proxy's ETag is not the resource's, and is not
         // saved, where C saves it (DIVERGENCE.md).
         let http = is_http(protocol);
+        if let Some(from) = &mut self.name_from_header {
+            from.passing = from.again && http && code.is_some_and(may_pass);
+        }
         let answered = code.is_some_and(|c| matches!(c / 100, 2 | 3));
         let mut named = false;
         let etag = line.len() >= 5 && line[..5].eq_ignore_ascii_case(b"etag:");
@@ -1437,8 +1485,21 @@ impl Stream {
     }
 
     /// Name the file `name`, in the output directory if one is given,
-    /// as the server says (`set_filename`); not once it is open.
+    /// as the server says (`set_filename`); not once it is open, unless
+    /// for an attempt whose bytes were thrown away: it is then closed.
     fn rename(&mut self, name: Vec<u8>) -> bool {
+        let emptied = self.bytes == 0
+            && self.init == 0
+            && matches!(
+                self.target,
+                Target::File {
+                    name: FileName::Given(_),
+                    file: Some(_)
+                }
+            );
+        if emptied && self.close().is_err() {
+            return false;
+        }
         let dir = self
             .name_from_header
             .as_ref()
@@ -1469,6 +1530,40 @@ impl Stream {
         true
     }
 
+    /// Whether `body` is of a response to be tried again, to hold while its
+    /// file is neither named nor open.
+    fn holds(&mut self, body: &[u8]) -> bool {
+        let unopened = matches!(self.target, Target::File { file: None, .. });
+        let Some(from) = self.name_from_header.as_mut().filter(|_| unopened) else {
+            return false;
+        };
+        if !from.passing {
+            return false;
+        }
+        let held = from.body + body.len() <= HELD_BODY;
+        if held {
+            from.body += body.len();
+        } else {
+            // It goes to the file, which must not be one that is there.
+            from.late = true;
+        }
+        held
+    }
+
+    /// Some of a body is held, for a file not made yet.
+    pub(crate) fn holds_body(&self) -> bool {
+        self.name_from_header.as_ref().is_some_and(|f| f.body > 0)
+    }
+
+    /// The attempt that comes is the last there may be, or not.
+    pub(crate) fn last_attempt(&mut self, last: bool) {
+        if let Some(from) = &mut self.name_from_header {
+            from.again = !last;
+            from.passing = false;
+            from.late = false;
+        }
+    }
+
     /// Hold `line` until the file is named (`buffer_header`).
     fn hold(&mut self, line: &[u8]) -> Result<(), OutOfMemory> {
         let from = self
@@ -1483,10 +1578,14 @@ impl Stream {
     /// Write the lines held, as they came, and forget them
     /// (`tool_write_headers`).
     fn write_held(&mut self) -> std::io::Result<()> {
-        let held = match &mut self.name_from_header {
-            Some(from) => std::mem::take(&mut from.held),
+        let (held, body) = match &mut self.name_from_header {
+            Some(from) => (
+                std::mem::take(&mut from.held),
+                std::mem::take(&mut from.body),
+            ),
             None => return Ok(()),
         };
+        self.bytes += body as u64;
         self.write_lines(&held)
     }
 
@@ -1981,7 +2080,7 @@ mod tests {
             let mut s = out.stream();
             s.show_headers = true;
             s.name_from_header =
-                Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes())).unwrap());
+                Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes()), false).unwrap());
         }
         let http = Some(Protocol::Http);
         let lines: [(&[u8], i32); 5] = [
@@ -2026,7 +2125,7 @@ mod tests {
         )
         .unwrap();
         out.stream().name_from_header =
-            Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes())).unwrap());
+            Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes()), false).unwrap());
         let line = b"Content-Disposition: inline; filename=final\r\n";
         assert_eq!(
             out.stream()
@@ -2060,7 +2159,7 @@ mod tests {
                 let mut s = out.stream();
                 s.show_headers = true;
                 s.name_from_header =
-                    Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes())).unwrap());
+                    Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes()), false).unwrap());
             }
             out
         };
@@ -2735,7 +2834,7 @@ mod tests {
             }
             let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
             let mut s = out.stream();
-            s.name_from_header = Some(FromHeader::new(Some(b"dir")).unwrap());
+            s.name_from_header = Some(FromHeader::new(Some(b"dir"), false).unwrap());
             s.show_headers = show;
             for line in &lines {
                 s.header(line, Some(Protocol::Http), Some(code), None, HeaderOrigin::Header, 0);

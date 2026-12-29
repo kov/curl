@@ -1758,7 +1758,7 @@ fn undoes_a_compressed_response() {
 /// may still give another: a file of that name is not emptied by a
 /// response that says its `Content-Disposition:` comes as a trailer
 /// (the transfer fails as one whose file cannot be made), nor by an
-/// attempt `--retry` makes again.
+/// attempt `--retry` makes again, whatever its body.
 #[test]
 fn a_name_not_yet_final_empties_no_file() {
     let dir = scratch("late-name");
@@ -1775,16 +1775,27 @@ fn a_name_not_yet_final_empties_no_file() {
     assert_eq!(std::fs::read(&kept).unwrap(), b"precious");
     assert!(!dir.join("other").exists());
 
-    let busy = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n".to_vec();
     let named = b"HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=\"other\"\r\n\
-                  Content-Length: 3\r\n\r\nok\n"
-        .to_vec();
-    let s = Server::script(vec![vec![busy], vec![named]]);
-    let url = format!("{}url-name", s.url());
-    let run = curl(&["-s", "-O", "-J", "--retry", "1", "--output-dir", at, &url]);
-    assert_eq!(run.code, 0, "{}", run.stderr);
-    assert_eq!(std::fs::read(&kept).unwrap(), b"precious");
-    assert_eq!(std::fs::read(dir.join("other")).unwrap(), b"ok\n");
+                  Content-Length: 3\r\n\r\nok\n";
+    for body in ["", "busy"] {
+        for more in [&[][..], &["-i"], &["-Z"]] {
+            let s = Server::script(vec![vec![busy(body)], vec![named.to_vec()]]);
+            let url = format!("{}url-name", s.url());
+            let mut args = vec!["-s", "-O", "-J", "--retry", "1", "--output-dir", at, &url];
+            args.extend(more);
+            let run = curl(&args);
+            let why = format!("{body:?} {more:?} {}", run.stderr);
+            assert_eq!(run.code, 0, "{why}");
+            assert_eq!(std::fs::read(&kept).unwrap(), b"precious", "{why}");
+            let mut want = named.to_vec();
+            if more != ["-i"] {
+                want = b"ok\n".to_vec();
+            }
+            // The attempt thrown away leaves nothing in the file kept.
+            assert_eq!(std::fs::read(dir.join("other")).unwrap(), want, "{why}");
+            std::fs::remove_file(dir.join("other")).unwrap();
+        }
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1792,6 +1803,61 @@ fn a_name_not_yet_final_empties_no_file() {
 fn busy(body: &str) -> Vec<u8> {
     let len = body.len();
     format!("HTTP/1.1 503 Busy\r\nContent-Length: {len}\r\n\r\n{body}").into_bytes()
+}
+
+/// Under `-O -J --retry` the body of a response to be tried again is still
+/// the output if no attempt follows: with no retry left, its wait too
+/// long, or cut short. One too long to hold replaces no file, and
+/// otherwise leaves the file it began to a later attempt.
+#[test]
+fn a_body_held_for_a_retry_is_the_output_without_one() {
+    let dir = scratch("held-body");
+    let at = dir.to_str().unwrap();
+    let file = dir.join("url-name");
+    let run = |conns: Vec<Vec<u8>>, more: &[&str]| {
+        let s = Server::script(conns.into_iter().map(|c| vec![c]).collect());
+        let url = format!("{}url-name", s.url());
+        let mut args = vec!["-s", "-O", "-J", "--retry", "1", "--output-dir", at, &url];
+        args.extend(more);
+        curl(&args)
+    };
+    std::fs::write(&file, b"old").unwrap();
+    let got = run(vec![busy("one"), busy("two")], &[]);
+    assert_eq!(
+        (got.code, std::fs::read(&file).unwrap()),
+        (0, b"two".to_vec())
+    );
+
+    let later = b"HTTP/1.1 503 Busy\r\nRetry-After: 60\r\nContent-Length: 5\r\n\r\nlater";
+    let got = run(vec![later.to_vec()], &["--retry-max-time", "10"]);
+    assert_eq!(
+        (got.code, std::fs::read(&file).unwrap()),
+        (0, b"later".to_vec())
+    );
+
+    let cut = b"HTTP/1.1 503 Busy\r\nRetry-After: 60\r\nContent-Length: 9\r\n\r\ncut".to_vec();
+    let got = run(vec![cut], &["--retry-max-time", "10"]);
+    assert_eq!(
+        (got.code, std::fs::read(&file).unwrap()),
+        (18, b"cut".to_vec())
+    );
+
+    let long = "x".repeat(1024 * 1024 + 1);
+    let named = b"HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=other\r\n\
+                  Content-Length: 3\r\n\r\nok\n";
+    let got = run(vec![busy(&long)], &["--no-silent", "--no-progress-meter"]);
+    assert_eq!(
+        (got.code, std::fs::read(&file).unwrap()),
+        (23, b"cut".to_vec())
+    );
+    let said = got.stderr.matches("Failed to open the file").count();
+    assert_eq!(said, 1, "{}", got.stderr);
+    std::fs::remove_file(&file).unwrap();
+    let got = run(vec![busy(&long), named.to_vec()], &[]);
+    assert_eq!(got.code, 0, "{}", got.stderr);
+    assert_eq!(std::fs::read(dir.join("other")).unwrap(), b"ok\n");
+    assert_eq!(std::fs::read(&file).unwrap(), b"");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `--retry` sends an upload again only if it can be read again from where

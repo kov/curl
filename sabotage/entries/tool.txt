@@ -5,9 +5,9 @@
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool an_empty_download_leaves_an_empty_file
 --- old
-    if result.is_ok() && !easy.report().condition_unmet() && !stream.create_at_end() {
+            let made = result.is_ok() && !easy.report().condition_unmet();
 --- new
-    if false && !stream.create_at_end() {
+            let made = false;
 
 === `-C -` resumes from the start, not the output file's end
 file: crates/curl-tool/src/operate.rs
@@ -579,12 +579,12 @@ witness: curl-tool reads_options_from_files
 --- new
 
 === a 429 is not tried again
-file: crates/curl-tool/src/operate.rs
+file: crates/curl-tool/src/output.rs
 witness: curl-tool operate::tests::retries_for_c_reasons
 --- old
-        && matches!(code, Some(408 | 429 | 500 | 502 | 503 | 504 | 522 | 524))
+    matches!(code, 408 | 429 | 500 | 502 | 503 | 504 | 522 | 524)
 --- new
-        && matches!(code, Some(408 | 500 | 502 | 503 | 504 | 522 | 524))
+    matches!(code, 408 | 500 | 502 | 503 | 504 | 522 | 524)
 
 === the first wait without one given is two seconds
 file: crates/curl-tool/src/operate.rs
@@ -2420,3 +2420,39 @@ witness: curl-tool retries_only_an_upload_it_can_read_again
 f.seek(SeekFrom::Start(from)).is_ok()
 --- new
 f.seek(SeekFrom::Start(from * 0)).is_ok()
+
+=== the body of a response to be retried empties the file of the URL's name
+file: crates/curl-tool/src/output.rs
+witness: curl-tool a_name_not_yet_final_empties_no_file
+--- old
+        if !from.passing {
+            return false;
+--- new
+        if !from.passing || true {
+            return false;
+
+=== a body too long to hold for a retry empties a file that is there
+file: crates/curl-tool/src/output.rs
+witness: curl-tool a_body_held_for_a_retry_is_the_output_without_one
+--- old
+            // It goes to the file, which must not be one that is there.
+            from.late = true;
+--- new
+            // It goes to the file, which must not be one that is there.
+            from.late = false;
+
+=== the held body of a failed last attempt is dropped
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool a_body_held_for_a_retry_is_the_output_without_one
+--- old
+(made || stream.holds_body())
+--- new
+(made || stream.holds_body() && false)
+
+=== a file begun for a thrown away attempt keeps the name from the next
+file: crates/curl-tool/src/output.rs
+witness: curl-tool a_body_held_for_a_retry_is_the_output_without_one
+--- old
+        if emptied && self.close().is_err() {
+--- new
+        if emptied && false && self.close().is_err() {

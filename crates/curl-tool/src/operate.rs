@@ -1383,7 +1383,7 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         // `--remote-header-name` names only a file `--remote-name` names
         // (`setup_header_cb`).
         if op.remote_header_name && output_is_remote {
-            match output::FromHeader::new(op.output_dir) {
+            match output::FromHeader::new(op.output_dir, op.retry > 0) {
                 Ok(from) => stream.name_from_header = Some(from),
                 Err(OutOfMemory) => {
                     drop(stream);
@@ -1687,9 +1687,7 @@ fn reason(
         (os_errno.map(OsErrno::kind) == Some(std::io::ErrorKind::ConnectionRefused))
             .then_some(Reason::ConnRefused)
     } else if result.is_ok() || failed_http {
-        (output::is_http(protocol)
-            && matches!(code, Some(408 | 429 | 500 | 502 | 503 | 504 | 522 | 524)))
-        .then_some(Reason::Http)
+        (output::is_http(protocol) && code.is_some_and(output::may_pass)).then_some(Reason::Http)
     } else {
         // Typically a server that takes only so many users, and not one
         // more: every 4xx passes.
@@ -1835,6 +1833,7 @@ impl Retrying {
             return Again::No(Err(ErrorKind::WriteError));
         }
         self.retries += 1;
+        stream.last_attempt(self.retries >= op.retry);
         Again::After(Duration::from_millis(wait))
     }
 
@@ -3845,8 +3844,11 @@ fn finish(
             // from coming or the server answered 304: then the file is not
             // even replaced. Made once no attempt is to follow, so that one
             // retried empties no file a later attempt may not name.
-            if result.is_ok() && !easy.report().condition_unmet() && !stream.create_at_end() {
-                result = Err(ErrorKind::WriteError);
+            // The body of a response that was to be tried again goes to it
+            // too, however the transfer ended.
+            let made = result.is_ok() && !easy.report().condition_unmet();
+            if (made || stream.holds_body()) && !stream.create_at_end() {
+                result = result.and(Err(ErrorKind::WriteError));
             }
             let opened = stream.is_open_file();
             // The time is set through the file this transfer opened, before

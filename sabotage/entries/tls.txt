@@ -1281,3 +1281,19 @@ features: test-util
     if offer != Alpn::None && offer.names().all(|name| name != chosen) {
 --- new
     if offer == Alpn::None && offer.names().any(|name| name != chosen) {
+
+=== a setting a connection is told apart by is left out of its sessions' key
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::settings_told_apart_never_share_a_session
+--- old
+        path(out, "CRL", crl_file.as_deref());
+--- new
+        let _ = crl_file;
+
+=== a session's key says that a key is pinned, not which
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::settings_told_apart_never_share_a_session
+--- old
+        text(out, "Pinned", pinned);
+--- new
+        text(out, "Pinned", &pinned[..1.min(pinned.len()) - 1]);

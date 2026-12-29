@@ -1119,3 +1119,205 @@ fn a_session_made_under_a_context_handler_with_no_key_is_not_kept() {
     );
     assert!(peer(|_| {}).caches());
 }
+
+/// A peer as a connection makes it: the settings as its options, seen
+/// for the first origin or another, and only what those keep.
+fn made(settings: &TlsIdentity, first: bool) -> TryArc<TlsIdentity> {
+    let mut tls = crate::options::Tls::NONE;
+    tls.verify_peer = settings.verify_peer;
+    tls.verify_host = settings.verify_host;
+    *tls.options.make_mut().unwrap() = settings.options.try_clone().unwrap();
+    let view = crate::tls::TlsView::of(&tls, settings.ca_defaults);
+    let view = if first {
+        view.first(crate::auth::gate::SameOrigin::testing())
+    } else {
+        view
+    };
+    view.made().unwrap()
+}
+
+/// The settings that differ between two connections and by which a
+/// session is not kept apart, each with why. Named, so that another is a
+/// decision: a setting that joins them without a line here fails
+/// `settings_told_apart_never_share_a_session`.
+fn shares_a_session(name: &str, verified: bool) -> Option<&'static str> {
+    match name {
+        // ECH hides the handshake's server name and changes nothing of
+        // who the peer is or how it was checked. C keys none of it.
+        "ech mode" | "ech config" | "ech public name" => Some("not who the peer is"),
+        // Whom to trust is keyed for a verified peer alone, as C keys it:
+        // an unverified one's certificate was checked against none of it.
+        "ca_file" | "ca_path" | "ca_blob" | "crl_file" | "issuer_cert" | "issuer_cert_blob"
+        | "the system's store"
+            if !verified =>
+        {
+            Some("the certificate was not checked")
+        }
+        _ => None,
+    }
+}
+
+/// Two connections whose settings `same` tells apart never share a kept
+/// session, but for the settings `shares_a_session` names: a session
+/// resumed skips the checks the settings ask for, so one that differs
+/// must find none. Every pair of settings, each bit of the options and
+/// two values of each text among them, verified or not, for the first
+/// origin and another, through the cache itself.
+#[test]
+fn settings_told_apart_never_share_a_session() {
+    use crate::tls::tests::{Change, every_change};
+    // Every option by name: one added does not compile until it is
+    // changed in `every_change`, or said here to tell none apart.
+    let TlsOptions {
+        min_version: _,
+        max_version: _,
+        ssl_options: _,
+        verify_status: _,
+        ca_file: _,
+        ca_path: _,
+        ca_blob: _,
+        crl_file: _,
+        issuer_cert: _,
+        issuer_cert_blob: _,
+        cert: _,
+        cert_blob: _,
+        cert_type: _,
+        key: _,
+        key_blob: _,
+        key_type: _,
+        key_password: _,
+        ciphers: _,
+        tls13_ciphers: _,
+        curves: _,
+        signature_algorithms: _,
+        pinned_key: _,
+        ech: _,
+        // Told apart beside a certificate alone: below.
+        engine: _,
+        // The handle's: they tell no two connections apart.
+        alpn: _,
+        ca_cache: _,
+        engine_default: _,
+        session_cache: _,
+        context: _,
+    } = TlsOptions::NONE;
+    type Set = Box<dyn Fn(&mut TlsIdentity)>;
+    let given = |t: &str| Some(t.as_bytes().to_vec());
+    let set = |t: &str| CaSetting::Given(t.as_bytes().to_vec());
+    let mut settings: Vec<(&str, Set)> = vec![("none", Box::new(|_| {}))];
+    for &(name, change) in every_change() {
+        let change: Change = change;
+        settings.push((name, Box::new(change)));
+    }
+    for bit in 0..8 {
+        settings.push((
+            "ssl_options",
+            Box::new(move |i| i.options.ssl_options = SslOptions::from_bits(1 << bit)),
+        ));
+    }
+    // A second value of each text, and nothing given where C takes that
+    // for something: a key that only says a setting is there is caught.
+    type Give = fn(&mut TlsOptions, Option<Vec<u8>>);
+    let texts: [(&str, Give); 16] = [
+        ("crl_file", |o, t| o.crl_file = t),
+        ("issuer_cert", |o, t| o.issuer_cert = t),
+        ("issuer_cert_blob", |o, t| o.issuer_cert_blob = t),
+        ("cert", |o, t| o.cert = t),
+        ("cert_blob", |o, t| o.cert_blob = t),
+        ("cert_type", |o, t| o.cert_type = t),
+        ("key", |o, t| o.key = t),
+        ("key_blob", |o, t| o.key_blob = t),
+        ("key_type", |o, t| o.key_type = t),
+        ("key_password", |o, t| o.key_password = t),
+        ("ciphers", |o, t| o.ciphers = t),
+        ("tls13_ciphers", |o, t| o.tls13_ciphers = t),
+        ("curves", |o, t| o.curves = t),
+        ("signature_algorithms", |o, t| o.signature_algorithms = t),
+        ("pinned_key", |o, t| o.pinned_key = t),
+        ("engine", |o, t| {
+            o.cert = Some(b"id".to_vec());
+            o.engine = t;
+        }),
+    ];
+    for (name, give) in texts {
+        for value in ["/second", "/third"] {
+            settings.push((name, Box::new(move |i| give(&mut i.options, given(value)))));
+        }
+    }
+    for value in ["/second", "/third"] {
+        settings.push(("ca_file", Box::new(move |i| i.options.ca_file = set(value))));
+        settings.push(("ca_path", Box::new(move |i| i.options.ca_path = set(value))));
+        settings.push(("ca_blob", Box::new(move |i| i.options.ca_blob = set(value))));
+    }
+    settings.push((
+        "the system's store",
+        Box::new(|i| {
+            i.ca_defaults.system = crate::tls::SystemStore::Default;
+            i.options.ca_file = CaSetting::Default;
+        }),
+    ));
+
+    let o = origin("localhost", 18443);
+    let kept =
+        |id: &TryArc<TlsIdentity>| SessionPeer::new(id, &o, None, &"X", Dial::Stream).unwrap();
+    let mut told = 0;
+    let mut shared = std::collections::BTreeSet::new();
+    for (verify_peer, verify_host) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut ids = Vec::new();
+        for (name, change) in &settings {
+            for first in [true, false] {
+                let id = identity(|i| {
+                    i.verify_peer = verify_peer;
+                    i.verify_host = verify_host;
+                    change(i);
+                });
+                ids.push((*name, first, made(&id, first)));
+            }
+        }
+        let plain = ids[0].2.clone();
+        for (a_name, a_first, a) in &ids {
+            let mut cache = SessionCache::new(1);
+            cache
+                .put(&kept(a), ticket(TLS1_3, 0), 1000, &mut say_nothing())
+                .unwrap();
+            for (b_name, b_first, b) in &ids {
+                if a.view().same(&b.view()) {
+                    continue;
+                }
+                told += 1;
+                if cache.find(kept(b).key(), kept(b).auth(), &mut say_nothing()) == Ok(None) {
+                    continue;
+                }
+                // Each of the two may only have changed what is named, or
+                // nothing: another origin has none of the client's identity.
+                for (name, id) in [(a_name, a), (b_name, b)] {
+                    if id.view().same(&plain.view()) {
+                        continue;
+                    }
+                    let why = shares_a_session(name, a.verify_peer || b.verify_peer);
+                    assert!(
+                        why.is_some(),
+                        "{a_name} (first origin: {a_first}) and {b_name} ({b_first}) share a \
+                         session, verify_peer {verify_peer}, verify_host {verify_host}"
+                    );
+                    shared.insert(*name);
+                }
+            }
+        }
+    }
+    // The pairs were made, and each exception is still one.
+    assert!(told > 10_000, "{told}");
+    let named = [
+        "ca_blob",
+        "ca_file",
+        "ca_path",
+        "crl_file",
+        "ech config",
+        "ech mode",
+        "ech public name",
+        "issuer_cert",
+        "issuer_cert_blob",
+        "the system's store",
+    ];
+    assert!(shared.iter().copied().eq(named), "{shared:?}");
+}

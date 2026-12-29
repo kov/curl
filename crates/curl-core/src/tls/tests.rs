@@ -52,7 +52,7 @@ fn unit3303_client_identity() {
 }
 
 /// A change to each setting `match_ssl_primary_config` compares, by name.
-fn every_change() -> &'static [(&'static str, Change)] {
+pub(super) fn every_change() -> &'static [(&'static str, Change)] {
     &[
         ("verify_peer", |i| i.verify_peer = false),
         ("verify_host", |i| i.verify_host = false),
@@ -456,7 +456,7 @@ fn a_blob_set_to_nothing_matches_one_never_set_unless_the_store_differs() {
     }
 }
 
-type Change = fn(&mut TlsIdentity);
+pub(super) type Change = fn(&mut TlsIdentity);
 
 /// Whether ALPN is offered is the handle's, not the connection's: C
 /// matches no connection by it.

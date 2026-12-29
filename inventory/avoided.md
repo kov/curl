@@ -26,3 +26,4 @@ None yet.
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-29 | A mail server that answers early and stops reading, or never stops sending, holds the application in one step for ever (IMAP; SMTP over TLS) | Low | `999bb23195`, `10b1325886` | `34bcb6fb64` | `an_endless_answer_a_layer_holds_gives_the_step_back`; sabotage `pingpong.txt` |
 | 2026-12-29 | A WebSocket whose CLOSE comes in one read with the 101 waits until its timeout | bug | `ce6907e641` | `a4b8e4cc2a` | `a_close_with_the_101_ends_the_receiving`; sabotage `ws.txt` |
+| 2026-12-29 | A WebSocket whose server sends more in one read after its CLOSE waits until its timeout | bug | `ce6907e641` | `0fa2796941` | `a_close_with_frames_after_it_ends_the_receiving`; sabotage `ws.txt` |

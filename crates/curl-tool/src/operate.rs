@@ -939,6 +939,12 @@ impl PerTransfer<'_, '_> {
                 Some(b"-" | b".") => stdin_position(),
                 _ => None,
             };
+        } else if let Some(from) = self.retrying.stdin_from {
+            // Now, not before the wait: another transfer of the run may
+            // have read of it since.
+            curl_os::fs::stdin()
+                .and_then(|mut f| f.seek(SeekFrom::Start(from)))
+                .map_err(|_| Pre::Failed(ErrorKind::SendFailRewind))?;
         }
         // Every read of the upload waits no longer than `--max-time` from
         // the attempt's start, and none is made past it (`tool_read_cb`).
@@ -1598,15 +1604,13 @@ impl<'a> Sent<'a> {
 
     /// Whether another attempt can send the same: nothing of it was read,
     /// or it is a file, opened again by its name, or standard input from
-    /// one, now back at `stdin_from`. What a pipe gave is gone.
+    /// one, which goes back to `stdin_from`. What a pipe gave is gone.
     fn again(&self, stdin_from: Option<u64>) -> bool {
         if !self.reads.any.swap(false, Ordering::Relaxed) {
             return true;
         }
         match self.name {
-            b"-" | b"." => stdin_from.is_some_and(|from| {
-                curl_os::fs::stdin().is_ok_and(|mut f| f.seek(SeekFrom::Start(from)).is_ok())
-            }),
+            b"-" | b"." => stdin_from.is_some(),
             name => fs::with_c_name(name, fs::stat).is_ok_and(|s| s.starts_over()),
         }
     }

@@ -2417,9 +2417,9 @@ witness: curl-tool retries_only_an_upload_it_can_read_again
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool retries_only_an_upload_it_can_read_again
 --- old
-f.seek(SeekFrom::Start(from)).is_ok()
+.and_then(|mut f| f.seek(SeekFrom::Start(from)))
 --- new
-f.seek(SeekFrom::Start(from * 0)).is_ok()
+.and_then(|mut f| f.seek(SeekFrom::Start(from * 0)))
 
 === the body of a response to be retried empties the file of the URL's name
 file: crates/curl-tool/src/output.rs

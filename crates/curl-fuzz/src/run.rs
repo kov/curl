@@ -69,6 +69,10 @@ pub enum OneReadMay {
     /// fail it if they were read with that end, and are never read if they
     /// came later.
     Fail,
+    /// It may, and may give more too, in C as here: what came in one read
+    /// after the end is given with it, a WebSocket's frames after the
+    /// server's CLOSE and the bytes after a chunked body passed on raw.
+    FailOrGiveMore,
 }
 
 impl Came {
@@ -78,10 +82,14 @@ impl Came {
     /// come while the other ends is never right.
     fn agrees(&self, other: &Came, one_read_may: OneReadMay) -> bool {
         match (&self.result, &other.result) {
+            (Ok(()), Ok(())) if one_read_may == OneReadMay::FailOrGiveMore => {
+                self.headers == other.headers
+                    && (self.body.starts_with(&other.body) || other.body.starts_with(&self.body))
+            }
             (Ok(()), Ok(())) => self == other,
             (Err(_), Err(_)) => true,
             (Ok(()), Err(kind)) | (Err(kind), Ok(())) => {
-                one_read_may == OneReadMay::Fail && *kind != ErrorKind::OperationTimedout
+                one_read_may != OneReadMay::Nothing && *kind != ErrorKind::OperationTimedout
             }
         }
     }

@@ -595,7 +595,8 @@ impl FakeSession {
                     }
                     return Ok(None);
                 };
-                if self.stream(id).is_some_and(|s| s.closing) {
+                // Nor is what comes after the server ended it.
+                if self.stream(id).is_some_and(|s| s.closing || s.remote_end) {
                     return Ok(Some(nl + 1 + at));
                 }
                 for field in &fields[std::mem::take(&mut self.fields_told)..] {
@@ -633,7 +634,8 @@ impl FakeSession {
                 let Some(bytes) = input.get(nl + 1..nl + 1 + len) else {
                     return Ok(None);
                 };
-                if self.stream(id).is_some_and(|s| s.closing) {
+                // Nor is what comes after the server ended it.
+                if self.stream(id).is_some_and(|s| s.closing || s.remote_end) {
                     return Ok(Some(nl + 1 + len));
                 }
                 if !bytes.is_empty() {

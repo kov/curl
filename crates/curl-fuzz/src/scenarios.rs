@@ -12,7 +12,7 @@ use curl_core::options::{
 use curl_nghttp2::NGHTTP2;
 
 use crate::input::{Choices, Input, MOST};
-use crate::run::OneReadMay::{Fail, Nothing};
+use crate::run::OneReadMay::{Fail, FailOrGiveMore, Nothing};
 use crate::run::{Manner, Secrets, Server, split_or_not, transfer};
 
 /// A scenario, by the name of its fuzz target and its seeds' directory.
@@ -151,9 +151,19 @@ pub fn http1(data: &[u8]) {
         ..Manner::default()
     };
     let n = usize::from(wire.number() >> 1) + 1;
-    let heard = split_or_not(&ORIGINS, &input.replies(), manner, n, 1, Nothing, &|easy| {
-        with_secrets(easy, how, more);
-    });
+    let raw = more.has(1);
+    let one_read_may = if raw { FailOrGiveMore } else { Nothing };
+    let heard = split_or_not(
+        &ORIGINS,
+        &input.replies(),
+        manner,
+        n,
+        1,
+        one_read_may,
+        &|easy| {
+            with_secrets(easy, how, more);
+        },
+    );
     kept_apart(&heard.0);
 }
 
@@ -225,14 +235,22 @@ pub fn websocket(data: &[u8]) {
         ..Manner::default()
     };
     let n = usize::from(wire.number() >> 1) + 1;
-    let heard = split_or_not(&ORIGINS, &input.replies(), manner, n, 1, Fail, &|easy| {
-        with_secrets(easy, how, Choices::NONE);
-        let o = easy.options_mut();
-        o.set_url(Some(format!("ws://{FIRST_HOST}/a/b?q").as_bytes()))
-            .expect("memory");
-        o.ws.raw = more.has(0);
-        o.ws.no_auto_pong = more.has(1);
-    });
+    let heard = split_or_not(
+        &ORIGINS,
+        &input.replies(),
+        manner,
+        n,
+        1,
+        FailOrGiveMore,
+        &|easy| {
+            with_secrets(easy, how, Choices::NONE);
+            let o = easy.options_mut();
+            o.set_url(Some(format!("ws://{FIRST_HOST}/a/b?q").as_bytes()))
+                .expect("memory");
+            o.ws.raw = more.has(0);
+            o.ws.no_auto_pong = more.has(1);
+        },
+    );
     kept_apart(&heard.0);
 }
 

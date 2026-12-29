@@ -1458,6 +1458,32 @@ mod tests {
 
     use super::*;
 
+    /// What opening it again reads from its start: a file and a disk,
+    /// whatever their permissions; no pipe, terminal, directory or socket.
+    #[test]
+    fn files_and_disks_start_over() {
+        for (kind, again) in [
+            (libc::S_IFREG, true),
+            (libc::S_IFBLK, true),
+            (libc::S_IFIFO, false),
+            (libc::S_IFCHR, false),
+            (libc::S_IFDIR, false),
+            (libc::S_IFSOCK, false),
+        ] {
+            let id = FileId {
+                volume: 0,
+                index: 0,
+            };
+            let status = Status {
+                mode: kind | 0o644,
+                len: 0,
+                modified: 0,
+                id,
+            };
+            assert_eq!(status.starts_over(), again, "{kind:o}");
+        }
+    }
+
     /// A directory of its own for a test, removed after it.
     struct Scratch(PathBuf);
 

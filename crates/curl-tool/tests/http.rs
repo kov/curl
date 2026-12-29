@@ -1298,7 +1298,8 @@ fn stores_where_a_download_came_from() {
             "Warning: Error setting extended attributes on '{name}': Operation not permitted\n"
         );
         let warns = warned && cfg!(target_os = "linux");
-        assert_eq!(run.stderr.contains(&warning), warns, "{}", run.stderr);
+        let said = run.stderr.matches(&warning).count();
+        assert_eq!(said, usize::from(warns), "{}", run.stderr);
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1852,8 +1853,34 @@ fn a_body_held_for_a_retry_is_the_output_without_one() {
     );
     let said = got.stderr.matches("Failed to open the file").count();
     assert_eq!(said, 1, "{}", got.stderr);
+
+    // No attempt follows the last, nor the only one: its body is final,
+    // however long, and replaces the file.
+    let got = run(vec![busy("one"), busy(&long)], &["-v", "--no-silent"]);
+    assert_eq!(got.code, 0, "{}", got.stderr);
+    assert!(
+        got.stderr.contains("Throwing away 3 bytes"),
+        "{}",
+        got.stderr
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), long.as_bytes());
+    std::fs::write(&file, b"old").unwrap();
+    let got = run(vec![busy(&long)], &["--retry", "0"]);
+    assert_eq!(got.code, 0, "{}", got.stderr);
+    assert_eq!(std::fs::read(&file).unwrap(), long.as_bytes());
+
+    // As much as is held, and one byte more where no file is there.
+    let got = run(vec![busy(&long[1..]), named.to_vec()], &[]);
+    assert_eq!(got.code, 0, "{}", got.stderr);
+    assert_eq!(std::fs::read(&file).unwrap(), long.as_bytes());
+    std::fs::remove_file(dir.join("other")).unwrap();
     std::fs::remove_file(&file).unwrap();
-    let got = run(vec![busy(&long), named.to_vec()], &[]);
+    let got = run(vec![busy(&long), named.to_vec()], &["-v", "--no-silent"]);
+    assert!(
+        got.stderr.contains("Throwing away 1048577 bytes"),
+        "{}",
+        got.stderr
+    );
     assert_eq!(got.code, 0, "{}", got.stderr);
     assert_eq!(std::fs::read(dir.join("other")).unwrap(), b"ok\n");
     assert!(!file.exists());

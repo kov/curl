@@ -1528,6 +1528,11 @@ exclude_re = [
     'curl-core/src/hsts\.rs:.*: replace \+ with [-*] in UnreadLines::keep$',
     # An address's debug form, which nothing prints.
     'curl-core/src/options/mod\.rs:.*: replace <impl std::fmt::Debug for ClientIp>::fmt -> std::fmt::Result with Ok\(Default::default\(\)\)$',
+    # Windows' own `starts_over`, for which only a file starts over, and
+    # the upload its thread reads ahead: not built or not reached
+    # elsewhere. The retried uploads' test runs on Windows.
+    'curl-os/src/fs\.rs:9\d\d:.*: replace Status::starts_over -> bool with (true|false)$',
+    'curl-tool/src/operate\.rs:.*: replace match guard cfg!\(windows\) with false in PerTransfer<.*>::pre_transfer$',
     # Windows' own `open`: not built elsewhere, where the other's mutant
     # does not compile. The tests that save a file run on Windows.
     'curl-core/src/save\.rs:.*: replace Replacing::open -> Result<Replacing, SaveError> with Ok\(Default::default\(\)\)$',

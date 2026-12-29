@@ -472,11 +472,12 @@ fn a_status_not_found_good_fails_closed_where_it_is_asked() {
             },
         );
     }
-    // A peer not to be verified that has no certificate has no status.
+    // Nor has a peer a good status that showed no certificate to have one,
+    // though it is not to be verified.
     with(&asking(false, false, true), b"a.example", |cx| {
         let peer = PeerEvidence::leaf::<[u8]>(cx, None);
         let status = StatusProof::not_asked(cx);
-        on(cx, peer, status, Residuals::NONE).unwrap();
+        on(cx, peer, status, Residuals::NONE).unwrap_err();
     });
 }
 

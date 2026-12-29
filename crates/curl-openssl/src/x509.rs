@@ -881,6 +881,13 @@ pub(crate) fn check_peer(
         if !(identity.verify_peer || identity.verify_host)
             && let Pin::NotAsked(pin) = pin::of(io)
         {
+            // C lets one through that has no status to check.
+            if identity.options.verify_status {
+                return Err(io.fail(
+                    ErrorKind::SslInvalidcertstatus,
+                    format_args!("SSL: no peer certificate to check the status of"),
+                ));
+            }
             let name = PeerName::not_asked(io);
             let peer = PeerEvidence::leaf::<Cert>(io, None);
             let status = StatusProof::not_asked(io);

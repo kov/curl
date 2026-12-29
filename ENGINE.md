@@ -3896,8 +3896,8 @@ was seen); with neither, the check fails where the peer or its name is to be ver
 `StatusProof` is the stapled status found good, made only from the library's one value for good
 (`of`) or from SecTrust's trust where it was told to require a positive answer and the peer
 stapled a response (`by_sectrust`; SecTrust asks the issuer in place of a response it cannot
-use); not asked for, it fails the check under `CURLOPT_SSL_VERIFYSTATUS`, but for a peer not
-verified that shows no certificate, as in C.
+use); not asked for, it fails the check under `CURLOPT_SSL_VERIFYSTATUS`, a peer that shows no
+certificate among them.
 A session resumed is as good as the check it came from: a `TlsTicket` carries that check's
 `TicketProof` (who verified the peer, whether its name was asked for, whether its status was
 found good), set as the check has it kept, and a ticket whose proof does not cover what the

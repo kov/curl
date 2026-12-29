@@ -1982,6 +1982,21 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
   writes such a line. Pinned by `a_line_s_path_without_a_slash_drops_it`
   (`crates/curl-core/src/cookie/tests.rs`).
 
+## Peers C takes without a certificate
+
+- **A peer that shows no certificate has no good status.** With `CURLOPT_SSL_VERIFYSTATUS` set,
+  `CURLOPT_SSL_VERIFYPEER` and `CURLOPT_SSL_VERIFYHOST` off and no key pinned, C over OpenSSL
+  returns from its check of the peer before it comes to the status where there is no certificate,
+  and the transfer goes on, though the option's documentation says verification fails if the
+  server gives no status. A server is only without one where the application enables cipher
+  suites that authenticate nobody. Here the transfer fails with 91. Measured 2026-12-29 over TLS
+  1.2 with `ADH-AES128-GCM-SHA256:@SECLEVEL=0`: C's library gives 0 and the body with the option
+  and without it. The tool is not affected: it asks for the certificates' details, which fails
+  such a transfer with 35 on both. Pinned by `a_peer_without_a_certificate_passes_only_unchecked`
+  (`crates/curl-openssl/tests/peer/store.rs`) and, for every backend,
+  `a_status_not_found_good_fails_closed_where_it_is_asked`
+  (`crates/curl-core/src/tls/checked/tests.rs`).
+
 ## Residuals shared with C
 
 Weaknesses the rewrite has because C has them, kept to do what C does. Closing one would be a

@@ -198,19 +198,31 @@ fn a_ca_blob_s_certificates_and_lists_are_all_taken() {
 
 /// An anonymous key exchange, the server showing no certificate: passes
 /// when nothing of the peer is checked, and fails, said, when its name
-/// is, or a key is pinned.
+/// is, its certificate's status, or a key is pinned.
 #[cfg(not(any(libressl, boringssl_like)))]
 fn a_peer_without_a_certificate_passes_only_unchecked() {
     let certs = certs("anonymous", "localhost", &["localhost"]);
     let suite = "ADH-AES128-GCM-SHA256:@SECLEVEL=0";
-    let cases: [(bool, bool, bool, bool); 4] = [
-        // Verify the peer, its name, a key pinned; whether it passes.
-        (false, false, false, true),
-        (false, true, false, false),
-        (true, false, false, false),
-        (false, false, true, false),
+    let unseen = Err((
+        ErrorKind::PeerFailedVerification,
+        "SSL: could not get peer certificate",
+    ));
+    let no_status = Err((
+        ErrorKind::SslInvalidcertstatus,
+        "SSL: no peer certificate to check the status of",
+    ));
+    let cases = [
+        // Verify the peer, its name, its status, a key pinned; what comes
+        // of it.
+        ((false, false, false, false), Ok(())),
+        ((false, true, false, false), unseen),
+        ((true, false, false, false), unseen),
+        ((false, false, false, true), unseen),
+        ((false, false, true, false), no_status),
+        ((false, true, true, false), unseen),
     ];
-    for (verify_peer, verify_host, pinned, passes) in cases {
+    for (case, comes_to) in cases {
+        let (verify_peer, verify_host, verify_status, pinned) = case;
         let (at, server) = serve_configured(&certs, false, |a| {
             a.set_max_proto_version(Some(SslVersion::TLS1_2)).unwrap();
             a.set_cipher_list(suite).unwrap();
@@ -221,6 +233,7 @@ fn a_peer_without_a_certificate_passes_only_unchecked() {
             o.tls.verify_host = verify_host;
             let t = o.tls.options.make_mut().unwrap();
             t.max_version = curl_core::options::TlsMaxVersion::Tls1_2;
+            t.verify_status = verify_status;
             t.ciphers = Some(suite.as_bytes().to_vec());
             if pinned {
                 t.pinned_key =
@@ -228,21 +241,11 @@ fn a_peer_without_a_certificate_passes_only_unchecked() {
             }
         });
         server.join().unwrap();
-        let case = (verify_peer, verify_host, pinned);
-        if passes {
-            assert_eq!(got.result, Ok(()), "{case:?}: {:#?}", got.seen.lines);
-            assert_eq!(got.seen.body, BODY);
-        } else {
-            assert_eq!(
-                got.result,
-                Err(ErrorKind::PeerFailedVerification),
-                "{case:?}: {:#?}",
-                got.seen.lines
-            );
-            assert_eq!(
-                got.failure, b"SSL: could not get peer certificate",
-                "{case:?}"
-            );
+        let result = comes_to.map_err(|(kind, _)| kind);
+        assert_eq!(got.result, result, "{case:?}: {:#?}", got.seen.lines);
+        match comes_to {
+            Ok(()) => assert_eq!(got.seen.body, BODY),
+            Err((_, why)) => assert_eq!(got.failure, why.as_bytes(), "{case:?}"),
         }
     }
 }

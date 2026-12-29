@@ -199,8 +199,8 @@ enum Seen {
 
 /// What one session's handshake had of its peer, which its check is made
 /// on: a certificate, a session resumed, or nothing, which
-/// [`Checked::new`] takes only where neither the peer nor its name is to
-/// be verified.
+/// [`Checked::new`] takes only where neither the peer, its name nor its
+/// certificate's status is to be verified.
 #[derive(Debug)]
 pub struct PeerEvidence {
     identity: TryArc<TlsIdentity>,
@@ -262,8 +262,8 @@ impl StatusProof {
     }
 
     /// The status was not looked at. [`Checked::new`] takes it only where
-    /// the identity does not ask for it, the session resumed is one whose
-    /// own check had it, or the peer showed no certificate to have one.
+    /// the identity does not ask for it, or the session resumed is one
+    /// whose own check had it.
     pub fn not_asked(io: &TlsCx<'_>) -> StatusProof {
         StatusProof::made(io, StatusBy::NotAsked)
     }
@@ -389,7 +389,7 @@ impl Checked {
             && !proof.covers(&identity)
         {
             Some("the session resumed was not checked for as much")
-        } else if identity.options.verify_status && !status_good && peer.seen != Seen::Nothing {
+        } else if identity.options.verify_status && !status_good {
             Some("the peer's certificate status was not checked")
         } else if !pin.is_for(&identity) {
             Some("a pin checked for another session")

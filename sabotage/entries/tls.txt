@@ -1316,9 +1316,17 @@ witness: curl-core tls::checked::tests::a_session_resumed_is_checked_as_its_tick
 file: crates/curl-core/src/tls/checked.rs
 witness: curl-core tls::checked::tests::a_status_not_found_good_fails_closed_where_it_is_asked
 --- old
-        } else if identity.options.verify_status && !status_good && peer.seen != Seen::Nothing {
+        } else if identity.options.verify_status && !status_good {
 --- new
-        } else if identity.options.verify_status && !status_good && identity.verify_peer && peer.seen != Seen::Nothing {
+        } else if identity.options.verify_status && !status_good && identity.verify_peer {
+
+=== a peer with no certificate passes though its status is asked for
+file: crates/curl-core/src/tls/checked.rs
+witness: curl-core tls::checked::tests::a_status_not_found_good_fails_closed_where_it_is_asked
+--- old
+        } else if identity.options.verify_status && !status_good {
+--- new
+        } else if identity.options.verify_status && !status_good && peer.seen != Seen::Nothing {
 
 === SecTrust's trust is proof of a status though the peer stapled none
 file: crates/curl-core/src/tls/checked.rs

@@ -1908,6 +1908,38 @@ fn an_endless_answer_in_done_is_read_ten_reads_a_pass() {
     assert!(talk.endless_reads() > 10, "{said}");
 }
 
+/// The same through a layer that always has more, as TLS does while the
+/// peer goes on sending: DONE rests all the same, and its timeout comes.
+#[test]
+fn an_endless_answer_a_layer_holds_gives_the_step_back() {
+    use crate::conn::layer::testing::brimming;
+    let talk = Conversation::replies(&[GREETING, EHLO, OK, OK, GO, b"250-"], false)
+        .greeting()
+        .endless(std::time::Duration::from_millis(1))
+        .endless_lines(b"250-more\r\n");
+    let mut m = serving(&[&talk]);
+    let set = mail(b"hello");
+    let (_, text) = added(&mut m, URL, b"", |o| {
+        set(o);
+        o.layer = Some(brimming);
+        o.limits.total = crate::time::TimeLimit::from_millis(1000);
+    });
+    let mut passes = 0;
+    let result = loop {
+        if let Some(done) = m.info_read() {
+            break done.result;
+        }
+        let reads = talk.endless_reads();
+        m.perform(&mut NoEvents).unwrap();
+        let read = talk.endless_reads() - reads;
+        assert!(read <= 100, "{read} reads in a pass");
+        passes += 1;
+        assert!(passes < 1000, "the transfer ends");
+    };
+    let said = String::from_utf8_lossy(&text.0.lock().unwrap()).into_owned();
+    assert_eq!(result, Err(ErrorKind::OperationTimedout), "{said}");
+}
+
 /// A command whose answer has not come waits in DOING for its socket to
 /// be readable (`smtp_pollset`).
 #[test]

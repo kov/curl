@@ -515,9 +515,31 @@ fn poll_ends<H: Host>(
 }
 
 /// Whether bytes wait where a poll cannot see them, or are held unread:
-/// the step has something to do without waiting on the connection.
+/// the step has something to do without waiting on the connection. Not
+/// while a command is partly sent: nothing is read before the rest has
+/// gone, for which the connection must take it.
 pub(crate) fn holds(pp: &Pingpong, carrier: &mut Carrier<'_>) -> bool {
-    carrier.reborrow().data_pending() || pp.unscanned()
+    !pp.needs_flush() && (carrier.reborrow().data_pending() || pp.unscanned())
+}
+
+/// The laps of a loop that reads on in DONE within one step. The step's
+/// time stands still, so a peer that kept such a loop going would keep
+/// every timeout from passing, and every other transfer from running:
+/// after `MAX_READS` laps it rests.
+#[derive(Default)]
+pub(crate) struct Laps(u32);
+
+impl Laps {
+    /// How long DONE leaves the multi to its other transfers and its
+    /// timers when it rests.
+    const REST: std::time::Duration = std::time::Duration::from_millis(1);
+
+    /// Another lap begins; or none does, and the step ends to go on at the
+    /// instant given.
+    pub(crate) fn rest(&mut self, now: Instant) -> Option<Instant> {
+        self.0 += 1;
+        (self.0 > super::MAX_READS).then(|| now.after(Laps::REST))
+    }
 }
 
 /// The longest C's blocking drive polls before it checks the progress

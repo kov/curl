@@ -537,7 +537,12 @@ impl Request {
     ) -> Result<bool, ErrorKind> {
         let limit = cx.easy().options().line.server_response;
         let (pc, mut carrier) = imap_of(lease);
+        let mut laps = drive::Laps::default();
         loop {
+            if let Some(due) = laps.rest(cx.now()) {
+                self.due = Some(due);
+                return Ok(false);
+            }
             let round = &mut self.round;
             let (runs, due) = drive::runs_done(cx, &pc.pp, &mut carrier, limit, exchanged, round)?;
             self.due = Some(due);

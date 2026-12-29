@@ -24,9 +24,7 @@ use self::path::{Path, PathError, TypeCode};
 use super::login::{LoginCx, Talk};
 use super::pingpong::drive::{self, Read, Reader};
 use super::pingpong::ftp::Ftp as Ends;
-use super::pingpong::{
-    ClearOrTls, MAX_READS, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused,
-};
+use super::pingpong::{ClearOrTls, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused};
 use super::ready::ConnReady;
 use super::xfer::{ReadFailed, Receive, Sink, Source, write_end};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
@@ -224,10 +222,6 @@ fn setup_of(cold: &Option<TryArc<RouteCold>>) -> &crate::conn::FtpSetup {
         .and_then(|c| c.ftp.as_ref())
         .expect("an FTP connection's route has its setup")
 }
-
-/// How long DONE leaves the multi to its other transfers and its timers
-/// once it has read or sent `MAX_READS` times for one answer in a step.
-const DONE_REST: std::time::Duration = std::time::Duration::from_millis(1);
 
 /// How far the connection asks for TLS (`ftpc->use_ssl`), as its route
 /// says.
@@ -3353,15 +3347,12 @@ impl Request {
             server: cx.easy().options().line.server_response,
             connecting: self.second_connecting(),
         };
-        let mut laps = 0;
+        let mut laps = drive::Laps::default();
         loop {
-            // The step's time stands still: a peer that keeps the loop
-            // going would keep every timeout from passing.
-            if laps == MAX_READS {
-                self.due = Some(cx.now().after(DONE_REST));
+            if let Some(due) = laps.rest(cx.now()) {
+                self.due = Some(due);
                 return Finish::Waiting;
             }
-            laps += 1;
             let read = {
                 let (pc, mut carrier) = ftp_of(lease);
                 let round = &mut self.round;
@@ -3413,7 +3404,7 @@ impl Request {
                         return finish;
                     }
                     // Commands are as many as the application gave.
-                    laps = 0;
+                    laps = drive::Laps::default();
                 }
                 Err(e) => {
                     self.due = None;

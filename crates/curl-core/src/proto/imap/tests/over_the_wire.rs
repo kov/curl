@@ -2059,6 +2059,35 @@ fn an_answer_awaited_in_done_stalls_no_other_transfer() {
     assert_eq!(appended, Ok(()));
 }
 
+/// The end of an `APPEND` that the connection takes no more of waits to
+/// be sent, though the server's answer came early and is held: DONE gives
+/// the step back, or no timeout would ever end a server that reads
+/// nothing.
+#[test]
+fn a_blocked_end_of_an_append_gives_the_step_back_with_an_answer_held() {
+    use crate::conn::io::Events;
+    // CAPABILITY, LOGIN, APPEND and the body go; the line's end does not.
+    let early = b"+ go\r\nA003 OK\r\n";
+    let talk = Conversation::replies(&[GREETING, CAPABILITY, LOGGED_IN, early], false)
+        .greeting()
+        .stalling_sends_after(4, usize::MAX);
+    let mut m = serving(&[&talk]);
+    let url = "imap://u:p@127.0.0.1:PORT/Sent";
+    let (id, _) = added(&mut m, url, b"", Body(Arc::default()), hello);
+    for _ in 0..20 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let sent = String::from_utf8_lossy(&talk.received()).into_owned();
+    assert!(sent.ends_with("hello"), "{sent}");
+    assert!(m.info_read().is_none(), "it is still to be sent");
+    assert_eq!(waits(&mut m), [Events::OUT]);
+    // It waits for the connection, and is not back in a millisecond, as a
+    // DONE is that had more to read.
+    let wait = m.timeout().expect("a transfer is under way");
+    assert!(wait >= std::time::Duration::from_millis(100), "{wait:?}");
+    m.remove(id, &mut NoEvents).unwrap();
+}
+
 /// An answer awaited in DONE that does not come in time fails the
 /// transfer as C's blocking drive fails it, "server response timeout".
 #[test]
@@ -2169,6 +2198,45 @@ fn an_endless_answer_in_done_is_read_ten_reads_a_pass() {
     }
     let said = text_of(&text);
     assert!(talk.endless_reads() > 10, "{said}");
+}
+
+/// The same through a layer that always has more, as TLS does while the
+/// peer goes on sending: DONE rests all the same, and its timeout comes.
+#[test]
+fn an_endless_answer_a_layer_holds_gives_the_step_back() {
+    use crate::conn::layer::testing::brimming;
+    let talk = Conversation::replies(
+        &[GREETING, CAPABILITY, LOGGED_IN, b"+ go\r\n", b"* "],
+        false,
+    )
+    .greeting()
+    .endless(std::time::Duration::from_millis(1))
+    .endless_lines(b"* 1 EXISTS\r\n");
+    let mut m = serving(&[&talk]);
+    let url = "imap://u:p@127.0.0.1:PORT/Sent";
+    let (_, text) = added(&mut m, url, b"", Body(Arc::default()), |o| {
+        hello(o);
+        o.layer = Some(brimming);
+        o.limits.total = crate::time::TimeLimit::from_millis(1000);
+    });
+    let mut passes = 0;
+    let result = loop {
+        if let Some(done) = m.info_read() {
+            break done.result;
+        }
+        let reads = talk.endless_reads();
+        m.perform(&mut NoEvents).unwrap();
+        let read = talk.endless_reads() - reads;
+        assert!(read <= 100, "{read} reads in a pass");
+        passes += 1;
+        assert!(passes < 1000, "the transfer ends");
+    };
+    assert_eq!(
+        result,
+        Err(ErrorKind::OperationTimedout),
+        "{}",
+        text_of(&text)
+    );
 }
 
 /// A timer handler that aborts the multi once told to.

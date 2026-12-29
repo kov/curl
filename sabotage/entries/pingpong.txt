@@ -318,3 +318,30 @@ features: test-util
     if reader == Reader::Machine && !pp.unscanned() {
 --- new
     if false {
+
+=== DONE reads on for as long as the peer keeps it reading
+file: crates/curl-core/src/proto/pingpong/drive.rs
+witness: curl-core proto::imap::tests::over_the_wire::an_endless_answer_a_layer_holds_gives_the_step_back
+features: test-util
+--- old
+        (self.0 > super::MAX_READS).then(|| now.after(Laps::REST))
+--- new
+        None.or((self.0 > 1_000_000).then(|| now.after(Laps::REST)))
+
+=== DONE goes round for an answer held while its command is partly sent
+file: crates/curl-core/src/proto/pingpong/drive.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_blocked_end_of_an_append_gives_the_step_back_with_an_answer_held
+features: test-util
+--- old
+    !pp.needs_flush() && (carrier.reborrow().data_pending() || pp.unscanned())
+--- new
+    carrier.reborrow().data_pending() || pp.unscanned()
+
+=== SMTP's DONE reads on for as long as the server keeps it reading
+file: crates/curl-core/src/proto/smtp.rs
+witness: curl-core proto::smtp::tests::over_the_wire::an_endless_answer_a_layer_holds_gives_the_step_back
+features: test-util
+--- old
+            if let Some(due) = laps.rest(cx.now()) {
+--- new
+            if let Some(due) = laps.rest(cx.now()).filter(|_| false) {

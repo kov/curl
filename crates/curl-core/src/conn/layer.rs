@@ -1411,6 +1411,41 @@ pub(crate) mod testing {
         }
     }
 
+    /// A layer that says it always has more to give, as TLS does under a
+    /// peer that sends faster than it is read.
+    #[derive(Debug)]
+    struct Brimming;
+
+    pub(crate) fn brimming() -> Box<dyn Layer> {
+        try_box(Brimming).unwrap()
+    }
+
+    impl Part<Below<'_>> for Brimming {
+        fn data_pending(&self, _: Below<'_>) -> bool {
+            true
+        }
+    }
+
+    impl Layer for Brimming {
+        fn recv(
+            &mut self,
+            cx: &mut dyn LayerCx,
+            below: Below<'_>,
+            buf: &mut [u8],
+        ) -> io::Result<Recv> {
+            below.recv(cx, buf)
+        }
+
+        fn send(
+            &mut self,
+            cx: &mut dyn LayerCx,
+            below: Below<'_>,
+            bytes: &[u8],
+        ) -> io::Result<Sent> {
+            below.send(cx, bytes)
+        }
+    }
+
     /// A `Holdback` holding `bytes` already.
     pub(crate) fn holding(bytes: &[u8]) -> Box<dyn Layer> {
         try_box(Holdback {

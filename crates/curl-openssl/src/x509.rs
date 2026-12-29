@@ -161,14 +161,14 @@ pub(crate) type Kept = StoreCache<Store>;
 /// queued meanwhile is dropped, as C drops it: a file passed over must not
 /// read, to the handshake after, as its failure.
 pub(crate) fn setup_store(
-    ctx: NonNull<SSL_CTX>,
+    ctx: &crate::ssl::Ctx,
     identity: &TryArc<TlsIdentity>,
     shared: Option<&TlsShared>,
     io: &mut TlsCx<'_>,
 ) -> Result<(), ErrorKind> {
     // SAFETY: the thread's error queue.
     unsafe { ffi::ERR_set_mark() };
-    let set_up = setup_store_marked(ctx, identity, shared, io);
+    let set_up = setup_store_marked(ctx.ptr(), identity, shared, io);
     // SAFETY: as above, back to the mark just set.
     unsafe { ffi::ERR_pop_to_mark() };
     set_up

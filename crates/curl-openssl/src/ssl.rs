@@ -21,11 +21,11 @@ use curl_core::tls::{
     Alpn, CaDefaults, Checked, Chosen, Deferred, DriveCall, Expiry, Farewell, FreshQuicTls,
     Goodbye, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls, RecordWait,
     RecvFailed, SendFailed, ShakeWait, Shaken, SharedKeyLog, Shook, SystemStore, TlsBackend, TlsCx,
-    TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared,
+    TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared,
     TlsSupport, TlsTicket, TlsWait,
 };
 use curl_os::error::ErrorText;
-use openssl_sys::{SSL, SSL_CTX, SSL_SESSION};
+use openssl_sys::{SSL, SSL_SESSION};
 
 use crate::bio::{self, Below, Flags, Method, Slot};
 use crate::engine::Crypto;
@@ -253,8 +253,141 @@ impl OpenSsl {
     }
 }
 
-/// An `SSL_CTX` this crate made, freed as it goes.
-struct Ctx(NonNull<SSL_CTX>);
+/// The context, in a module of its own, so that nothing frees or
+/// replaces what it was made of while it lives, nor uses it before the
+/// client's certificate is loaded.
+mod context {
+    use core::ptr::NonNull;
+
+    use curl_core::error::ErrorKind;
+    use curl_core::options::TlsOptions;
+    use curl_core::tls::{TlsCx, TlsKind, TlsNative};
+    use openssl_sys::{SSL_CTX, SSL_METHOD};
+
+    use super::{Held, x509};
+    use crate::engine::Crypto;
+
+    /// An `SSL_CTX` this crate made, its client's certificate and key
+    /// loaded: freed as it goes, and then what it was made of, which it
+    /// and they point into.
+    pub(crate) struct Ctx {
+        ptr: NonNull<SSL_CTX>,
+        /// The client key's password as a C string, which the context
+        /// points at.
+        password: Option<Vec<u8>>,
+        /// The engine or provider the context was made with, or its
+        /// client's certificate or key came from, and the library context
+        /// they are in.
+        crypto: Crypto,
+    }
+
+    /// A context just made, its client's certificate and key not loaded
+    /// yet: only [`Fresh::load_client`] makes it one to use.
+    pub(super) struct Fresh(Ctx);
+
+    impl Fresh {
+        /// A context of `method`, in `crypto`'s library context if it has
+        /// one (`SSL_CTX_new_ex`), or in the library's own; `crypto` back
+        /// if it cannot be made, the reason in the thread's error queue.
+        pub(super) fn new(crypto: Crypto, method: *const SSL_METHOD) -> Result<Fresh, Crypto> {
+            let ptr = match crypto.libctx_ctx(method) {
+                Some(ctx) => ctx,
+                // SAFETY: the library's method.
+                None => unsafe { openssl_sys::SSL_CTX_new(method) },
+            };
+            match NonNull::new(ptr) {
+                Some(ptr) => Ok(Fresh(Ctx {
+                    ptr,
+                    password: None,
+                    crypto,
+                })),
+                None => Err(crypto),
+            }
+        }
+
+        pub(super) fn ptr(&self) -> NonNull<SSL_CTX> {
+            self.0.ptr
+        }
+
+        /// As the QUIC library is handed it to set up.
+        pub(super) fn native(&self) -> TlsNative<'_> {
+            self.0.native(None)
+        }
+
+        /// The client's certificate and key loaded, if `options` name
+        /// them, with the engine or provider they come from kept.
+        pub(super) fn load_client(
+            self,
+            options: &TlsOptions,
+            io: &mut TlsCx<'_>,
+        ) -> Result<Ctx, ErrorKind> {
+            let mut ctx = self.0;
+            if options.cert.is_some() || options.cert_blob.is_some() || options.cert_type.is_some()
+            {
+                ctx.password = options
+                    .key_password
+                    .as_deref()
+                    .map(x509::c_string)
+                    .transpose()?;
+                crate::cert::client_cert(
+                    ctx.ptr,
+                    options,
+                    ctx.password.as_ref(),
+                    &mut ctx.crypto,
+                    io,
+                )?;
+            }
+            Ok(ctx)
+        }
+    }
+
+    impl Ctx {
+        pub(crate) fn ptr(&self) -> NonNull<SSL_CTX> {
+            self.ptr
+        }
+
+        /// A provider's library context is in use, by name or loaded for
+        /// a PKCS#11 URI (`USING_PROVIDER`).
+        pub(super) fn has_libctx(&self) -> bool {
+            self.crypto.has_libctx()
+        }
+
+        /// The context, and `ssl` once made of it, as the application and
+        /// the QUIC library are handed them.
+        pub(super) fn native(&self, ssl: Option<&Held>) -> TlsNative<'_> {
+            // SAFETY: an `SSL_CTX` and an `SSL` this crate's OpenSSL made,
+            // the library `OpenSsl` names (its forks included, one linked
+            // by a build). The context is borrowed with this value, which
+            // alone frees it, as it goes; the SSL with what holds it, or
+            // the QUIC library does, whose connection is dropped before
+            // the session.
+            unsafe {
+                TlsNative::new(
+                    TlsKind::OpenSsl,
+                    self.ptr.cast(),
+                    ssl.map(|s| s.ptr().cast()),
+                )
+            }
+        }
+    }
+
+    // SAFETY: OpenSSL lets a context be used from any thread, one thread
+    // at a time, which a session's `&mut self` ensures; the session moves
+    // between threads only whole.
+    unsafe impl Send for Ctx {}
+
+    impl Drop for Ctx {
+        fn drop(&mut self) {
+            // SAFETY: made by `SSL_CTX_new`, freed once; an SSL made of it
+            // holds a reference of its own, given back before
+            // (`Drop for Objects`). The password and the library context
+            // are its fields, which go after this.
+            unsafe { openssl_sys::SSL_CTX_free(self.ptr.as_ptr()) };
+        }
+    }
+}
+pub(crate) use context::Ctx;
+use context::Fresh;
 
 /// An `SSL` this crate made, and the BIO it owns, freed as it goes.
 struct Ssl(NonNull<SSL>);
@@ -279,38 +412,13 @@ impl Held {
     }
 }
 
-impl Ctx {
-    /// The context, and `ssl` once made of it, as the application and
-    /// the QUIC library are handed them.
-    fn native(&self, ssl: Option<&Held>) -> TlsNative<'_> {
-        // SAFETY: an `SSL_CTX` and an `SSL` this crate's OpenSSL made,
-        // the library `OpenSsl` names (its forks included, one linked by
-        // a build), borrowed with the session's objects that hold them:
-        // the context in `ctx`, the SSL in `ssl`, or the QUIC library
-        // does, whose connection is dropped before the session. Each is
-        // set once and freed only as the objects are dropped
-        // (`Drop for Objects`).
-        unsafe { TlsNative::new(TlsKind::OpenSsl, self.0.cast(), ssl.map(|s| s.ptr().cast())) }
-    }
-}
-
-// SAFETY: OpenSSL lets an SSL and its context be used from any thread,
-// one thread at a time, which a session's `&mut self` ensures; the
-// session moves between threads only whole.
-unsafe impl Send for Ctx {}
-// SAFETY: as above.
+// SAFETY: OpenSSL lets an SSL be used from any thread, one thread at a
+// time, which a session's `&mut self` ensures; the session moves between
+// threads only whole.
 unsafe impl Send for Ssl {}
 // SAFETY: as above: the QUIC library's connection, which uses it too, is
 // driven only through the session's own calls.
 unsafe impl Send for Given {}
-
-impl Drop for Ctx {
-    fn drop(&mut self) {
-        // SAFETY: made by `SSL_CTX_new`, freed once; an SSL made of it
-        // holds a reference of its own.
-        unsafe { openssl_sys::SSL_CTX_free(self.0.as_ptr()) };
-    }
-}
 
 impl Drop for Ssl {
     fn drop(&mut self) {
@@ -329,14 +437,8 @@ struct Objects {
     ssl: Option<Held>,
     /// The method of the SSL's BIO, which freeing the BIO calls.
     method: Option<Method>,
-    /// The context the SSL is made of.
+    /// The context the SSL is made of, with what that was made of.
     ctx: Option<Ctx>,
-    /// The client key's password as a C string, which the context points
-    /// at.
-    password: Option<Vec<u8>>,
-    /// The engine or provider the context was made with, in its library
-    /// context.
-    crypto: Crypto,
 }
 
 impl Drop for Objects {
@@ -344,10 +446,6 @@ impl Drop for Objects {
         drop(self.ssl.take());
         drop(self.method.take());
         drop(self.ctx.take());
-        drop(self.password.take());
-        // Assigned over, which drops it: over the forks it has nothing to
-        // drop, and `drop` of it is a lint.
-        self.crypto = Crypto::default();
     }
 }
 
@@ -548,14 +646,11 @@ fn errno_of(below: Below) -> i32 {
 /// The session's trust store, in a module of its own, so that nothing
 /// else reaches the multi's state but through the filter.
 mod trust_store {
-    use core::ptr::NonNull;
-
     use curl_alloc::TryArc;
     use curl_core::error::ErrorKind;
     use curl_core::tls::{TlsCx, TlsIdentity, TlsShared};
-    use openssl_sys::SSL_CTX;
 
-    use super::Crypto;
+    use super::Ctx;
     use crate::x509;
 
     /// Not set up yet, holding the multi's state the store may be taken
@@ -572,13 +667,12 @@ mod trust_store {
         /// up again, and the multi's state goes with the setting up.
         pub(super) fn ensure(
             &mut self,
-            ctx: NonNull<SSL_CTX>,
+            ctx: &Ctx,
             identity: &TryArc<TlsIdentity>,
-            crypto: &Crypto,
             cx: &mut TlsCx<'_>,
         ) -> Result<(), ErrorKind> {
             if let TrustStore::Waiting(shared) = self {
-                x509::setup_store(ctx, identity, for_store(shared, crypto), cx)?;
+                x509::setup_store(ctx, identity, for_store(shared, ctx), cx)?;
                 *self = TrustStore::Ready;
             }
             Ok(())
@@ -586,12 +680,11 @@ mod trust_store {
     }
 
     /// The multi's state the store may be taken from and kept in: none
-    /// once a provider's library context is in use, by name or loaded
-    /// for a PKCS#11 URI, as a store loaded under it cannot outlive it
-    /// (`USING_PROVIDER`). Asked when the store is set up, after the
-    /// client's certificate and key are loaded.
-    fn for_store<'s>(shared: &'s TlsShared, crypto: &Crypto) -> Option<&'s TlsShared> {
-        (!crypto.has_libctx()).then_some(shared)
+    /// once a provider's library context is in use, as a store loaded
+    /// under it cannot outlive it. The client's certificate and key,
+    /// which may bring one, are loaded in any `Ctx`.
+    fn for_store<'s>(shared: &'s TlsShared, ctx: &Ctx) -> Option<&'s TlsShared> {
+        (!ctx.has_libctx()).then_some(shared)
     }
 }
 use trust_store::TrustStore;
@@ -600,11 +693,11 @@ impl Session {
     /// Run `op` on the SSL with the BIO reaching `io` (`bio::call`).
     fn call<R>(&mut self, io: &mut TlsIo<'_>, op: impl FnOnce(*mut SSL) -> R) -> (R, Below) {
         let ssl = self.ssl();
-        let ctx = self.objs.ctx.as_ref().expect("made at the first step").0;
-        let identity = &self.identity;
         // Its fields borrowed apart from the flags.
-        let (trust, crypto) = (&mut self.trust, &self.objs.crypto);
-        let mut setup = |cx: &mut TlsCx<'_>| trust.ensure(ctx, identity, crypto, cx);
+        let ctx = self.objs.ctx.as_ref().expect("made at the first step");
+        let identity = &self.identity;
+        let trust = &mut self.trust;
+        let mut setup = |cx: &mut TlsCx<'_>| trust.ensure(ctx, identity, cx);
         let mut slot = Slot {
             io: bio::Reach::Stream(io),
             flags: &mut self.flags,
@@ -666,11 +759,12 @@ impl Session {
         }
         let identity = self.identity.clone();
         let options = &identity.options;
-        if let Some(name) = options.engine.as_deref() {
-            self.objs.crypto = Crypto::select(name, io)?;
-        }
+        let crypto = match options.engine.as_deref() {
+            Some(name) => Crypto::select(name, io)?,
+            None => Crypto::default(),
+        };
         if options.engine_default {
-            self.objs.crypto.set_default(io)?;
+            crypto.set_default(io)?;
         }
         // Not verified until the peer is checked (`!X509_V_OK`).
         io.verified(1);
@@ -699,30 +793,27 @@ impl Session {
             // SAFETY: the library's static client method.
             unsafe { openssl_sys::TLS_client_method() }
         };
-        // A context of that method, owned by `Ctx` below, in the
-        // provider's library context if there is one.
-        let ctx = match self.objs.crypto.libctx_ctx(method) {
-            Some(ctx) => ctx,
-            // SAFETY: the library's method.
-            None => unsafe { openssl_sys::SSL_CTX_new(method) },
+        let fresh = match Fresh::new(crypto, method) {
+            Ok(fresh) => fresh,
+            // The engine is let go once the reason is read.
+            Err(_crypto) => {
+                // SAFETY: the thread's error queue, looked at.
+                let e = ErrText::of(unsafe { ffi::ERR_peek_error() });
+                return Err(io.fail(
+                    ErrorKind::OutOfMemory,
+                    format_args!("SSL: could not create a context: {e}"),
+                ));
+            }
         };
-        let Some(ctx) = NonNull::new(ctx) else {
-            // SAFETY: the thread's error queue, looked at.
-            let e = ErrText::of(unsafe { ffi::ERR_peek_error() });
-            return Err(io.fail(
-                ErrorKind::OutOfMemory,
-                format_args!("SSL: could not create a context: {e}"),
-            ));
-        };
-        self.objs.ctx = Some(Ctx(ctx));
+        let ctx = fresh.ptr();
         if let Some(setup) = setup {
-            let native = self.objs.ctx.as_ref().expect("made above").native(None);
+            let native = fresh.native();
             // SAFETY: an `SSL_CTX`, as `native` says, just made for this
             // session, which no handshake has used and no other connection
-            // shares; it lives in `self.objs` past the setup, which is lent
-            // it for the call alone.
-            let fresh = unsafe { FreshQuicTls::new(native) };
-            if let Err(why) = setup(fresh) {
+            // shares; it lives past the setup, which is lent it for the
+            // call alone.
+            let lent = unsafe { FreshQuicTls::new(native) };
+            if let Err(why) = setup(lent) {
                 return Err(io.fail(ErrorKind::FailedInit, format_args!("{why}")));
             }
         }
@@ -825,21 +916,7 @@ impl Session {
             }
             io.info(format_args!("TLS 1.3 cipher selection: {}", Text(ciphers)));
         }
-        if options.cert.is_some() || options.cert_blob.is_some() || options.cert_type.is_some() {
-            // Kept as long as the context, which OpenSSL hands it from.
-            self.objs.password = options
-                .key_password
-                .as_deref()
-                .map(x509::c_string)
-                .transpose()?;
-            crate::cert::client_cert(
-                ctx,
-                options,
-                self.objs.password.as_ref(),
-                &mut self.objs.crypto,
-                io,
-            )?;
-        }
+        let made = self.objs.ctx.insert(fresh.load_client(options, io)?);
         // SAFETY: the context. OpenSSL 1.1.1 and later need the client
         // to opt in to authenticating after the handshake; the forks have
         // no such call (`HAVE_SSL_CTX_SET_POST_HANDSHAKE_AUTH`).
@@ -909,9 +986,8 @@ impl Session {
         // The application's turn at the context (`ssl_fsslctx`), made
         // whole first, its trust store too (C's #11800).
         if io.configures_context() {
-            self.trust
-                .ensure(ctx, &self.identity, &self.objs.crypto, io)?;
-            io.configure_context(self.objs.ctx.as_ref().expect("made above").native(None))?;
+            self.trust.ensure(made, &self.identity, io)?;
+            io.configure_context(made.native(None))?;
         }
         // The SSL (`ossl_init_ssl`).
         // SAFETY: the context.
@@ -1139,9 +1215,8 @@ impl Session {
         let (err, below) = self.call(io, |ssl| unsafe { openssl_sys::SSL_connect(ssl) });
         // The ClientHello went out without a read: the store is set up
         // for the certificate to come.
-        let ctx = self.objs.ctx.as_ref().expect("made at the first step").0;
-        self.trust
-            .ensure(ctx, &self.identity, &self.objs.crypto, io)?;
+        let ctx = self.objs.ctx.as_ref().expect("made at the first step");
+        self.trust.ensure(ctx, &self.identity, io)?;
         #[cfg(libressl)]
         if let Some(log) = self.keylog.as_deref().filter(|l| KeyLog::enabled(l))
             && !self.flags.keylog_done
@@ -2083,8 +2158,8 @@ impl QuicTls for QuicSession {
 
     fn before_recv(&mut self, cx: &mut TlsCx<'_>) -> Result<(), ErrorKind> {
         let s = &mut self.0;
-        let ctx = s.objs.ctx.as_ref().expect("made as the session is").0;
-        s.trust.ensure(ctx, &s.identity, &s.objs.crypto, cx)
+        let ctx = s.objs.ctx.as_ref().expect("made as the session is");
+        s.trust.ensure(ctx, &s.identity, cx)
     }
 
     fn drive(
@@ -2095,10 +2170,10 @@ impl QuicTls for QuicSession {
     ) {
         let s = &mut self.0;
         let ssl = s.ssl();
-        let ctx = s.objs.ctx.as_ref().expect("made as the session is").0;
+        let ctx = s.objs.ctx.as_ref().expect("made as the session is");
         let identity = &s.identity;
-        let (trust, crypto) = (&mut s.trust, &s.objs.crypto);
-        let mut setup = |cx: &mut TlsCx<'_>| trust.ensure(ctx, identity, crypto, cx);
+        let trust = &mut s.trust;
+        let mut setup = |cx: &mut TlsCx<'_>| trust.ensure(ctx, identity, cx);
         let mut slot = Slot {
             io: bio::Reach::Quic(cx),
             flags: &mut s.flags,

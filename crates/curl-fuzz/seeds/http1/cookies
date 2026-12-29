@@ -1,0 +1,12 @@
+000HTTP/1.1 302 Moved
+Location: /next
+Content-Length: 0
+Set-Cookie: a=b; path=/; Max-Age=50
+Set-Cookie: jar=; expires=Thu, 01 Jan 1970 00:00:00 GMT
+
+
+%%
+HTTP/1.1 200 OK
+Content-Length: 6
+
+-foo-

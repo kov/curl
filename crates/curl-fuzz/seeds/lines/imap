@@ -1,0 +1,24 @@
+200* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR] hi
+
+%%
+A001 OK
+
+%%
+* CAPABILITY AUTH=PLAIN
+A001 OK
+
+%%
+A002 OK in
+
+%%
+* 1 EXISTS
+A003 OK
+
+%%
+* 1 FETCH (BODY[] {5}
+hello)
+A004 OK
+
+%%
+* BYE
+A005 OK

@@ -1,0 +1,55 @@
+[package]
+name = "curl-fuzz-targets"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+curl-fuzz = { path = "../crates/curl-fuzz" }
+libfuzzer-sys = "0.4.13"
+
+# A workspace of its own: these build with a nightly compiler and
+# libFuzzer, which nothing else here needs.
+[workspace]
+
+[profile.release]
+debug = 1
+panic = "abort"
+
+[[bin]]
+name = "http1"
+path = "fuzz_targets/http1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http2"
+path = "fuzz_targets/http2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "websocket"
+path = "fuzz_targets/websocket.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proxy"
+path = "fuzz_targets/proxy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lines"
+path = "fuzz_targets/lines.rs"
+test = false
+doc = false
+bench = false

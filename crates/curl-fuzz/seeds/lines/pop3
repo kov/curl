@@ -1,0 +1,19 @@
+300+OK <1.2@x> hi
+
+%%
++OK
+SASL PLAIN LOGIN
+USER
+.
+
+%%
++OK in
+
+%%
++OK
+body
+..dot
+.
+
+%%
++OK bye

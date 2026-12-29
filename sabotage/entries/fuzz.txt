@@ -1,0 +1,19 @@
+# The promises the fuzz scenarios check (crates/curl-fuzz), seen broken by
+# their seeds.
+
+=== every origin is trusted with what was given for the first
+file: crates/curl-core/src/auth/gate.rs
+witness: curl-fuzz every_seed_keeps_the_promises
+--- old
+            trusted: same || self.unrestricted,
+--- new
+            trusted: true,
+
+=== a CLOSE read with the 101 leaves the transfer waiting
+file: crates/curl-core/src/proto/http/ws.rs
+witness: curl-fuzz every_seed_keeps_the_promises
+--- old
+            self.ws_frames(cx, lease, rest)?;
+--- new
+            let conn = lease.get().ws_lend().expect("a WebSocket");
+            cx.lending_ws(conn, |cx| self.base.pipeline.body(cx, rest))?;

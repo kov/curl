@@ -1,0 +1,6 @@
+000HTTP/1.1 101 Switching
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Accept: x
+
+ÅhelloàË

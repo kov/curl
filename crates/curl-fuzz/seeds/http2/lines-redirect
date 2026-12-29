@@ -1,0 +1,11 @@
+P02S
+H 1 1
+:status: 302
+location: http://other.example/
+
+
+%%
+S
+H 1 1
+:status: 200
+

@@ -1,0 +1,14 @@
+000HTTP/1.1 407 No
+Proxy-Authenticate: Digest realm="p", nonce="n"
+Content-Length: 3
+
+abc
+%%
+HTTP/1.1 200 Up
+
+
+%%
+HTTP/1.1 200 OK
+Content-Length: 6
+
+-foo-

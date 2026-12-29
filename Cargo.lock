@@ -257,6 +257,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "curl-fuzz"
+version = "0.1.0"
+dependencies = [
+ "curl-alloc",
+ "curl-core",
+ "curl-nghttp2",
+ "proptest",
+]
+
+[[package]]
 name = "curl-gnutls"
 version = "0.1.0"
 dependencies = [

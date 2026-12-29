@@ -1,0 +1,11 @@
+P00HTTP/1.1 302 Moved
+Location: http://other.example/x
+Content-Length: 0
+Set-Cookie: s=1; domain=example
+
+
+%%
+HTTP/1.1 200 OK
+Content-Length: 6
+
+-foo-

@@ -1,0 +1,10 @@
+0@0HTTP/1.1 307 Go
+Location: http://other.example/
+Content-Length: 0
+
+
+%%
+HTTP/1.1 200 OK
+Content-Length: 6
+
+-foo-

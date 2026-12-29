@@ -1,0 +1,18 @@
+000HTTP/1.1 200 Up
+
+
+%%
+HTTP/1.1 302 Moved
+Location: http://first.example:8080/
+Content-Length: 0
+
+
+%%
+HTTP/1.1 200 Up
+
+
+%%
+HTTP/1.1 200 OK
+Content-Length: 6
+
+-foo-

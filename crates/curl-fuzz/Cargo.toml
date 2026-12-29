@@ -1,0 +1,18 @@
+[package]
+name = "curl-fuzz"
+description = "What fuzzing checks of the curl rewrite: whole transfers, against hostile peers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+curl-alloc = { path = "../curl-alloc" }
+curl-core = { path = "../curl-core", features = ["test-util"] }
+curl-nghttp2 = { path = "../curl-nghttp2" }
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

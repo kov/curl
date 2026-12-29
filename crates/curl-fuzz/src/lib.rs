@@ -30,6 +30,7 @@
     clippy::disallowed_macros,
     clippy::disallowed_types
 )]
+#![cfg(feature = "test-util")]
 
 mod input;
 mod run;

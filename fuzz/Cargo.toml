@@ -8,7 +8,7 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
-curl-fuzz = { path = "../crates/curl-fuzz" }
+curl-fuzz = { path = "../crates/curl-fuzz", features = ["test-util"] }
 libfuzzer-sys = "0.4.13"
 
 # A workspace of its own: these build with a nightly compiler and

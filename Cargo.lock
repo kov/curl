@@ -262,6 +262,7 @@ version = "0.1.0"
 dependencies = [
  "curl-alloc",
  "curl-core",
+ "curl-fuzz",
  "curl-nghttp2",
  "proptest",
 ]

@@ -101,6 +101,8 @@ NOT_LINKED = {"baseline", "pytest-venv", "src/curl", "src/curlinfo",
               "tests/log", "tests/.cache", "tests/second-hsts.txt"}
 UNIT_PROGRAMS = {"tests/unit", "tests/tunit"}
 UNIT_RUNNERS = {"unit", "tunit"}
+# The class of a test in suite.KNOWN that fails, and C's passes.
+KNOWN = "known differences"
 # Directories rebuilt entry by entry rather than linked whole.
 DESCEND = {"src", "lib", "tests", "tests/libtest"}
 
@@ -447,9 +449,21 @@ def check_replacements():
               f"test {n} is replaced by {path}::{func}, which does not exist")
 
 
+def check_known():
+    """Each known difference is in the section of DIVERGENCE.md it names."""
+    text = "\n" + (ROOT / "DIVERGENCE.md").read_text()
+    for test, title in suite.KNOWN.items():
+        _, found, rest = text.partition(f"\n## {title}\n")
+        name = str(test).rpartition("::")[2]
+        check(found and re.search(rf"\b{name}\b", rest.partition("\n## ")[0]),
+              f"test {name} is a known difference, which the section "
+              f"\"{title}\" of DIVERGENCE.md does not name")
+
+
 def compare(now, base, tests):
     """Classify each result against the baseline's."""
     check_replacements()
+    check_known()
     classes = {}
     for n, b in base.items():
         r = now[n]["result"]
@@ -459,6 +473,8 @@ def compare(now, base, tests):
             cls = f"C unit program, {r}"
         elif tree_check(tests[n]):
             cls = f"C tree check, {r}"
+        elif n in suite.KNOWN and (b["result"], r) == ("ok", "failed"):
+            cls = KNOWN
         elif b["result"] == "ok":
             cls = {"ok": "passes", "failed": "fails"}.get(r, "absent")
         elif r == "ok":
@@ -477,7 +493,10 @@ def compare_pytest(now, base):
     classes = {}
     for case, b in base.items():
         r = now.get(case, {"outcome": "not collected"})["outcome"]
-        if b["outcome"] == "passed":
+        if (case.partition("[")[0] in suite.KNOWN
+                and (b["outcome"], r) == ("passed", "failed")):
+            cls = KNOWN
+        elif b["outcome"] == "passed":
             cls = {"passed": "passes", "skipped": "absent",
                    "not collected": "absent"}.get(r, "fails")
         elif r == "passed":
@@ -511,9 +530,11 @@ def report(leg):
     print(f"lib={meta['lib']} tool={meta['tool']} at {meta['rust-commit']}")
     for name, cls in (("runtests.pl", classes), ("pytest", pyclasses)):
         base_ok = sum(len(cls.get(k, [])) for k in ("passes", "fails",
-                                                    "absent"))
+                                                    "absent", KNOWN))
+        known = len(cls.get(KNOWN, []))
         print(f"{name}: {len(cls.get('passes', []))} of {base_ok} passing "
-              "on the C build pass")
+              "on the C build pass"
+              + (f", {known} differ on purpose" if known else ""))
         for k in sorted(cls):
             items = sorted(cls[k])
             shown = " ".join(map(str, items[:20]))

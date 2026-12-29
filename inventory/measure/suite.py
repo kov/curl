@@ -37,6 +37,14 @@ REPLACED = {
     558: ("crates/curl-sys-abi/src/debug.rs",
           "test558_libtest_memory_tracking_operational"),
 }
+# Tests C passes and the rewrite fails on purpose: test number, or pytest
+# test without its parameters -> the section of DIVERGENCE.md that says why
+# and names the test.
+KNOWN = {
+    1756: "Memory the library keeps for itself",
+    1995: "Raw bytes C reads as a request",
+    "test_22_httpsrr::test_22_06_httpsrr_proxy": "Names a proxy resolves",
+}
 SKIPPED_LINE = r"^test (\d+) SKIPPED: (.*?)\s*$"
 
 

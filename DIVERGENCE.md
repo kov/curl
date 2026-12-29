@@ -1191,6 +1191,17 @@ so: weaknesses kept because C has them.
   `a_failed_connect_leaves_the_connection_s_socket` and
   `a_session_never_connected_closes_its_copy` (`crates/curl-libssh/src/tests.rs`).
 
+## Memory the library keeps for itself
+
+- **What the library keeps for itself comes from Rust's allocator, not the application's.** The
+  functions given to `curl_global_init_mem` make and free only the blocks the application is
+  handed, or hands over (`DESIGN.md`, "Everything internal uses the Rust allocator"). C makes all
+  its memory with them. An application that counts, limits or fails the library's allocations
+  through them sees only those blocks: test 1756, which has the copy `CURLOPT_COPYPOSTFIELDS`
+  makes fail, fails for it, as the option succeeds. What the test asks of C holds here: with no
+  memory for the copy the option fails with 27 and the body set before is still the one sent.
+  Pinned by `post_fields_not_copied_leave_the_last_ones` (`crates/curl-sys-abi/src/handle_tests.rs`).
+
 ## Blocks C grows as it writes
 
 - **`curl_url_get` asks the application's allocator once.** The result is written straight
@@ -1649,7 +1660,8 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
   C's trace says `ares: query records for _PORT._https.localhost`, where this build's DNS filter
   for the record starts and asks nothing. The record's filter is still in the chain, as C's is, and knows
   at once there is none, so the HTTPS connect filter chooses its second attempt before the first
-  starts, as over C's threaded resolver. Pinned by
+  starts, as over C's threaded resolver. Pytest's `test_22_06_httpsrr_proxy`, which expects the
+  record to choose ALPN through the tunnel, fails for it. Pinned by
   `a_record_is_looked_up_here_only_where_the_name_is_resolved_here`
   (`crates/curl-core/src/multi/state/https.rs`) and
   `a_get_through_a_socks_proxy_over_a_unix_socket_races_the_socket`

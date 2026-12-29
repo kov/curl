@@ -212,8 +212,8 @@ Windows:
 
 | Build | Test-suite result | Notes |
 |---|---|---|
-| Linux reference (OpenSSL, c-ares, libssh2, HTTP/2 and HTTP/3) | runtests 2148 of 2150, pytest 996 of 998 | The four are the next row's. |
-| Linux, the other backends | Every test C passes but the same four | Tests 1756 (the application's own allocator, which the rewrite does not use), 1995 (raw sends on an HTTP/2 connection) and `22_06`, twice (an HTTPS record asked for a name a proxy resolves). GnuTLS, wolfSSL, mbedTLS, AWS-LC, BoringSSL, GNU GSS, quiche and Rustls, each against a C build with the same backend |
+| Linux reference (OpenSSL, c-ares, libssh2, HTTP/2 and HTTP/3) | runtests 2148 of 2150, pytest 996 of 998 | The four differ on purpose, as the next row says. |
+| Linux, the other backends | Every test C passes but the same four | They differ on purpose (`DIVERGENCE.md`), and the score counts them apart: tests 1756 (the application's own allocator, which the rewrite does not use), 1995 (raw sends on an HTTP/2 connection) and `22_06`, twice (an HTTPS record asked for a name a proxy resolves). GnuTLS, wolfSSL, mbedTLS, AWS-LC, BoringSSL, GNU GSS, quiche and Rustls, each against a C build with the same backend |
 | macOS arm64 | Matches C | Also checked against C's build with Apple SecTrust and AppleIDN |
 | Windows, OpenSSL | 1966 of 1981, as C | |
 | Windows, Schannel | 1933 of 1948 | C passes 1934; C alone fails one test |

@@ -280,6 +280,12 @@ impl Status {
         self.mode & libc::S_IFMT == libc::S_IFREG
     }
 
+    /// Whether opening it again reads it from its start: a regular file or
+    /// a disk, not a pipe or a terminal, whose bytes are read once.
+    pub fn starts_over(&self) -> bool {
+        self.is_file() || self.mode & libc::S_IFMT == libc::S_IFBLK
+    }
+
     /// Whether it is a directory.
     pub fn is_dir(&self) -> bool {
         self.mode & libc::S_IFMT == libc::S_IFDIR
@@ -893,6 +899,12 @@ impl Status {
     /// Whether it is a regular file.
     pub fn is_file(&self) -> bool {
         self.kind == Kind::File
+    }
+
+    /// Whether opening it again reads it from its start: a regular file or
+    /// a disk, not a pipe or a terminal, whose bytes are read once.
+    pub fn starts_over(&self) -> bool {
+        self.is_file()
     }
 
     /// Whether it is a directory.

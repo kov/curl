@@ -1431,9 +1431,9 @@ witness: curl-tool operate::tests::allows_the_tls_versions_c_allows
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool an_upload_ends_once_its_time_is_up
 --- old
-        match open_upload(file, limit, run.msgs) {
+        match open_upload(file, limit, Some(&self.reads), run.msgs) {
 --- new
-        match open_upload(file, None, run.msgs) {
+        match open_upload(file, None, Some(&self.reads), run.msgs) {
 
 === a read of the upload past `--max-time` still reads
 file: crates/curl-tool/src/operate/nonblocking.rs
@@ -1444,7 +1444,7 @@ witness: curl-tool an_upload_ends_once_its_time_is_up
                 .checked_sub(self.start.elapsed())
                 .filter(|left| !left.is_zero())
             else {
-                self.timed_out.store(true, Ordering::Relaxed);
+                self.reads.timed_out.store(true, Ordering::Relaxed);
                 return Waited::TimedOut;
             };
 --- new
@@ -2131,9 +2131,9 @@ file: crates/curl-tool/src/operate.rs
 witness: curl-tool a_grown_upload_is_cut_at_its_size_and_warned_of
 features: debug-hooks
 --- old
-                    let n = self.within_size(n);
+                    let Some(n) = NonZeroUsize::new(self.within_size(n)) else {
 --- new
-                    let n = n;
+                    let Some(n) = NonZeroUsize::new(n) else {
 
 === a header dump, ETag or write-out file leaves a server-named transfer writing it
 file: crates/curl-tool/src/output.rs
@@ -2404,3 +2404,19 @@ witness: curl-tool output::tests::a_server_named_file_is_not_resumed_onto
             && keep != Keep::Everything
 --- new
             && (keep != Keep::Everything || held_so || !held_so)
+
+=== an upload a pipe gave is retried with what is left of it
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool retries_only_an_upload_it_can_read_again
+--- old
+            .is_some_and(|sent| !sent.again(self.stdin_from))
+--- new
+            .is_some_and(|sent| !sent.again(self.stdin_from) && false)
+
+=== a retried upload of standard input starts at the start of its file
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool retries_only_an_upload_it_can_read_again
+--- old
+f.seek(SeekFrom::Start(from)).is_ok()
+--- new
+f.seek(SeekFrom::Start(from * 0)).is_ok()

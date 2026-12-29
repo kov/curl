@@ -1358,6 +1358,18 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
   `lib/vtls/rustls.c` and `lib/setopt.c`. Pinned by `the_pinned_key_must_be_the_peer_s`
   (`crates/curl-rustls/src/tests/real.rs`).
 
+## An upload that cannot be read again is not retried
+
+- **`--retry` sends an upload again only from where it began.** Before another attempt, standard
+  input that is a file is set back to where the first found it, and a file given by name is opened
+  again. What was read from a pipe is gone: the transfer then ends with "The upload cannot be read
+  again from its start, so it is not retried" and what it failed with, or 65
+  (`CURLE_SEND_FAIL_REWIND`) if only its status said to try again. So it does on Windows for
+  `-T .`, which a thread reads ahead. C sends what is left, for `echo payload | curl --retry 1
+  -T -` after a 503 an empty body, and exits 0 when that is accepted; so it does for a redirected
+  file. Run on C. Pinned by `retries_only_an_upload_it_can_read_again` and
+  `does_not_retry_an_upload_from_a_named_pipe` (`crates/curl-tool/tests/http.rs`).
+
 ## Files C empties before it knows their name
 
 - **`-O -J` empties no file while the server may still name another.** A response whose

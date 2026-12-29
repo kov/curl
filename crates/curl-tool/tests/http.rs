@@ -1788,6 +1788,126 @@ fn a_name_not_yet_final_empties_no_file() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A 503 with `body`.
+fn busy(body: &str) -> Vec<u8> {
+    let len = body.len();
+    format!("HTTP/1.1 503 Busy\r\nContent-Length: {len}\r\n\r\n{body}").into_bytes()
+}
+
+/// `--retry` sends an upload again only if it can be read again from where
+/// it began: a file is, by name or as standard input, and so is a pipe
+/// that gave nothing. One that gave something fails the transfer, 65, or
+/// with what it failed for.
+#[test]
+fn retries_only_an_upload_it_can_read_again() {
+    const REFUSED: &str =
+        "curl: The upload cannot be read again from its start, so it is not retried\n";
+    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let args = |s: &Server, more: &[&str]| {
+        let base = ["-q", "-sS", "--retry", "1", "-H", "Expect:"];
+        let mut all: Vec<String> = base.iter().chain(more).map(|a| a.to_string()).collect();
+        all.push(s.url());
+        all
+    };
+    for (more, code) in [
+        (&["-T", "-"][..], 65),
+        (&["-T", "."], 65),
+        (&["-Z", "-T", "-"], 65),
+        (&["-f", "-T", "-"], 22),
+    ] {
+        let s = Server::script(vec![vec![busy("")]]);
+        let all = args(&s, more);
+        let all: Vec<_> = all.iter().map(|a| a.as_str()).collect();
+        let run = curl_input(&all, b"payload");
+        assert_eq!(run.code, code, "{more:?} {}", run.stderr);
+        assert!(run.stderr.ends_with(REFUSED), "{more:?} {}", run.stderr);
+        let request = s.request();
+        assert!(
+            request.ends_with("\r\n7\r\npayload\r\n0\r\n\r\n"),
+            "{request}"
+        );
+    }
+
+    let s = Server::script(vec![vec![busy("")], vec![ok.clone()]]);
+    let all = args(&s, &["-T", "-"]);
+    let all: Vec<_> = all.iter().map(|a| a.as_str()).collect();
+    let run = curl_input(&all, b"");
+    assert_eq!((run.code, run.stderr.contains(REFUSED)), (0, false));
+    assert_eq!(s.request().matches("\r\n\r\n0\r\n\r\n").count(), 2);
+
+    // From where standard input stood, not the file's start.
+    let dir = scratch("retried-upload");
+    let input = dir.join("input");
+    std::fs::write(&input, b"skipped,payload").unwrap();
+    let tool = std::env::var_os("CURL_TOOL_UNDER_TEST")
+        .map_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_curl")), PathBuf::from);
+    for name in ["-", "."] {
+        // Read ahead of the upload on Windows, it cannot be sent again.
+        if name == "." && cfg!(windows) {
+            continue;
+        }
+        let s = Server::script(vec![vec![busy("")], vec![ok.clone()]]);
+        let mut file = std::fs::File::open(&input).unwrap();
+        std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(8)).unwrap();
+        let out = Command::new(&tool)
+            .env_remove("SSL_CERT_DIR")
+            .args(args(&s, &["-T", name]))
+            .stdin(file)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{name} {out:?}");
+        let request = s.request();
+        assert_eq!(
+            request.matches("\r\n7\r\npayload\r\n0\r\n").count(),
+            2,
+            "{request}"
+        );
+    }
+    let s = Server::script(vec![vec![busy("")], vec![ok]]);
+    let run = curl(&[
+        "-sS",
+        "--retry",
+        "1",
+        "-T",
+        input.to_str().unwrap(),
+        &s.url(),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(s.request().matches("\r\n\r\nskipped,payload").count(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A named pipe is read once, by its name too: an upload from one is not
+/// tried again, which would wait for another writer.
+#[cfg(unix)]
+#[test]
+fn does_not_retry_an_upload_from_a_named_pipe() {
+    let dir = scratch("retried-fifo");
+    let fifo = dir.join("fifo");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let to = fifo.clone();
+    let writer = std::thread::spawn(move || std::fs::write(to, b"payload").unwrap());
+    let s = Server::script(vec![vec![busy("")]]);
+    let run = curl(&[
+        "-sS",
+        "--retry",
+        "1",
+        "-T",
+        fifo.to_str().unwrap(),
+        &s.url(),
+    ]);
+    writer.join().unwrap();
+    assert_eq!(run.code, 65, "{}", run.stderr);
+    assert!(s.request().contains("payload"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `-J` names the file `-O` saves as the response's
 /// `Content-Disposition:` says; a name `-o` gives is kept, and `-O`
 /// alone takes the URL's.

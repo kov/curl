@@ -14,7 +14,7 @@ use std::io::IsTerminal as _;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::num::{NonZeroU16, NonZeroU64, NonZeroUsize};
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box, try_format};
@@ -837,8 +837,8 @@ struct PerTransfer<'a, 'l> {
     /// Its output goes to a terminal: no meter is drawn for it.
     terminal: bool,
     retrying: Retrying,
-    /// An attempt's read of its upload found `--max-time` spent.
-    read_timed_out: TryArc<AtomicBool>,
+    /// What the attempt's reads of its upload found.
+    reads: TryArc<nonblocking::Reads>,
 }
 
 /// What came of making a transfer.
@@ -870,9 +870,10 @@ fn unfinished<'a, 'l>(
     given: Given<'_>,
     ended: Ended,
 ) -> Made<'a, 'l> {
-    let made = copy(given.text).and_then(|url| Ok((url, TryArc::try_new(AtomicBool::new(false))?)));
+    let made =
+        copy(given.text).and_then(|url| Ok((url, TryArc::try_new(nonblocking::Reads::default())?)));
     match made {
-        Ok((url, read_timed_out)) => Made::Unfinished(
+        Ok((url, reads)) => Made::Unfinished(
             PerTransfer {
                 op,
                 url,
@@ -885,7 +886,7 @@ fn unfinished<'a, 'l>(
                 skip: false,
                 terminal: false,
                 retrying: Retrying::new(op, None),
-                read_timed_out,
+                reads,
             },
             easy,
             ended,
@@ -904,7 +905,7 @@ impl PerTransfer<'_, '_> {
         result: Result<(), ErrorKind>,
         told: Told<'w>,
     ) -> (Result<(), ErrorKind>, Told<'w>) {
-        if self.read_timed_out.swap(false, Ordering::Relaxed) {
+        if self.reads.timed_out.swap(false, Ordering::Relaxed) {
             (Err(ErrorKind::OperationTimedout), Told::Kind)
         } else {
             (result, told)
@@ -932,13 +933,19 @@ impl PerTransfer<'_, '_> {
     fn pre_transfer(&mut self, run: &Shared<'_, '_>, easy: &mut Easy) -> Result<(), Pre> {
         if self.retrying.retries == 0 {
             self.retrying.start = Instant::now();
+            self.retrying.stdin_from = match self.upload.as_deref() {
+                // A thread reads it on Windows, ahead of the upload.
+                Some(b".") if cfg!(windows) => None,
+                Some(b"-" | b".") => stdin_position(),
+                _ => None,
+            };
         }
         // Every read of the upload waits no longer than `--max-time` from
         // the attempt's start, and none is made past it (`tool_read_cb`).
         let timeout = Some(self.op.timeout_ms)
             .filter(|&ms| ms > 0)
             .map(Duration::from_millis);
-        let limit = nonblocking::ReadLimit::starting_now(timeout, &self.read_timed_out);
+        let limit = nonblocking::ReadLimit::starting_now(timeout, &self.reads);
         let Some(file) = self.upload.as_deref() else {
             // Without one, the read callback reads standard input, as
             // TELNET sends it (`per->infd`).
@@ -953,16 +960,17 @@ impl PerTransfer<'_, '_> {
                 file: stdin.file(),
                 limit: None,
                 size: None,
+                reads: None,
                 msgs: run.msgs,
             };
             let source = UploadSource::Read {
-                handler: stdin.reader(limit).map_err(oom)?,
+                handler: stdin.reader(limit, self.reads.clone()).map_err(oom)?,
                 rewind: Some(Handler::rewind(rewind).map_err(oom)?),
                 size: None,
             };
             return upload_setopts(easy, run, source).map_err(Pre::Failed);
         }
-        match open_upload(file, limit, run.msgs) {
+        match open_upload(file, limit, Some(&self.reads), run.msgs) {
             Ok(source) => upload_setopts(easy, run, source).map_err(Pre::Failed),
             Err(Unopened::OutOfMemory) => Err(Pre::Failed(ErrorKind::OutOfMemory)),
             Err(Unopened::Io) => {
@@ -1032,7 +1040,7 @@ impl PerTransfer<'_, '_> {
                 let result = settle(self.op, run, &self.url, &easy, &self.out, result, told);
                 let attempt = Attempt {
                     result,
-                    upload: self.upload.is_some(),
+                    upload: Sent::of(&self.upload, &self.reads),
                     method: self.method,
                 };
                 match self
@@ -1435,7 +1443,7 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         Ok(upload) => upload,
         Err(OutOfMemory) => return failed(easy, ErrorKind::OutOfMemory),
     };
-    let Ok(read_timed_out) = TryArc::try_new(AtomicBool::new(false)) else {
+    let Ok(reads) = TryArc::try_new(nonblocking::Reads::default()) else {
         return failed(easy, ErrorKind::OutOfMemory);
     };
     let per = PerTransfer {
@@ -1450,7 +1458,7 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         skip,
         terminal,
         retrying: Retrying::new(op, resume_from),
-        read_timed_out,
+        reads,
     };
     Made::Ready(per, easy)
 }
@@ -1562,13 +1570,54 @@ struct Retrying {
     /// The bytes downloaded and kept by the attempts resumed after them
     /// (`dlretry`), counted in each later attempt's progress.
     kept: u64,
+    /// Where standard input stood as the first attempt began, if it is
+    /// uploaded and can be read from there again.
+    stdin_from: Option<u64>,
 }
 
 /// One attempt, as it ended.
-struct Attempt {
+struct Attempt<'a> {
     result: Result<(), ErrorKind>,
-    upload: bool,
+    upload: Option<Sent<'a>>,
     method: tool::Method,
+}
+
+/// What an attempt uploaded.
+struct Sent<'a> {
+    /// The name it was opened by, `-` or `.` for standard input.
+    name: &'a [u8],
+    reads: &'a nonblocking::Reads,
+}
+
+impl<'a> Sent<'a> {
+    /// What a transfer uploading `name`, if any, told `reads` of.
+    fn of(name: &'a Option<Vec<u8>>, reads: &'a nonblocking::Reads) -> Option<Sent<'a>> {
+        let name = name.as_deref()?;
+        Some(Sent { name, reads })
+    }
+
+    /// Whether another attempt can send the same: nothing of it was read,
+    /// or it is a file, opened again by its name, or standard input from
+    /// one, now back at `stdin_from`. What a pipe gave is gone.
+    fn again(&self, stdin_from: Option<u64>) -> bool {
+        if !self.reads.any.swap(false, Ordering::Relaxed) {
+            return true;
+        }
+        match self.name {
+            b"-" | b"." => stdin_from.is_some_and(|from| {
+                curl_os::fs::stdin().is_ok_and(|mut f| f.seek(SeekFrom::Start(from)).is_ok())
+            }),
+            name => fs::with_c_name(name, fs::stat).is_ok_and(|s| s.starts_over()),
+        }
+    }
+}
+
+/// Where standard input stands, if it can be read from there again. Its
+/// kind is asked first: Windows' C library seeks a pipe with success.
+fn stdin_position() -> Option<u64> {
+    let mut file = curl_os::fs::stdin().ok()?;
+    let status = fs::status_of(&file).ok()?;
+    status.starts_over().then(|| file.stream_position().ok())?
 }
 
 /// Whether to try again.
@@ -1662,6 +1711,7 @@ impl Retrying {
             wait_ms: op.retry_delay_ms,
             resumed_at: resumed_at.unwrap_or(0),
             kept: 0,
+            stdin_from: None,
         }
     }
 
@@ -1673,7 +1723,7 @@ impl Retrying {
         msgs: Messages,
         easy: &mut Easy,
         out: &output::Output,
-        attempt: Attempt,
+        attempt: Attempt<'_>,
     ) -> Again {
         let result = attempt.result;
         let elapsed = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1714,6 +1764,16 @@ impl Retrying {
         }
         if wait == 0 {
             wait = self.wait_ms;
+        }
+        // C sends what is left to read, and takes the answer to that for
+        // the upload's (DIVERGENCE.md).
+        if attempt
+            .upload
+            .as_ref()
+            .is_some_and(|sent| !sent.again(self.stdin_from))
+        {
+            msgs.error(&[b"The upload cannot be read again from its start, so it is not retried"]);
+            return Again::No(result.and(Err(ErrorKind::SendFailRewind)));
         }
         let left = op.retry - self.retries;
         let (secs, ms) = (wait / 1000, wait % 1000);
@@ -1783,7 +1843,12 @@ impl Retrying {
     /// it wrote to and wrote all it was given of, as it came. Under
     /// `--compressed` the bytes written are decoded ones, which a range
     /// cannot count.
-    fn resumable(&self, op: &Operation<'_>, stream: &output::Stream, attempt: &Attempt) -> bool {
+    fn resumable(
+        &self,
+        op: &Operation<'_>,
+        stream: &output::Stream,
+        attempt: &Attempt<'_>,
+    ) -> bool {
         op.resume == Some(Resume::FromOutput)
             && stream.start() == self.resumed_at
             && stream.written() > 0
@@ -1791,7 +1856,7 @@ impl Retrying {
             && !stream.failed()
             && !op.compressed
             && op.custom_request.is_none()
-            && !attempt.upload
+            && attempt.upload.is_none()
             && matches!(attempt.method, tool::Method::Unset | tool::Method::Get)
             && !matches!(
                 attempt.result,
@@ -4300,6 +4365,7 @@ fn standard_input(
         file,
         limit,
         size: None,
+        reads: None,
         msgs: run.msgs,
     };
     let input = Handler::read(input).map_err(|_| ErrorKind::OutOfMemory)?;
@@ -4351,11 +4417,12 @@ fn upload_setopts(
 
 /// The file to upload, opened, with its size if it is a regular file;
 /// standard input for `-`, of a size not known, and started over only if
-/// it is a file. Its reads are bounded by `limit`, and cut at the size, which
-/// `msgs` warns of.
+/// it is a file. Its reads are bounded by `limit`, tell `reads`, and are cut
+/// at the size, which `msgs` warns of.
 fn open_upload(
     name: &[u8],
     limit: Option<nonblocking::ReadLimit>,
+    reads: Option<&TryArc<nonblocking::Reads>>,
     msgs: Messages,
 ) -> Result<UploadSource, Unopened> {
     let (file, size) = if name == b"-" {
@@ -4385,6 +4452,7 @@ fn open_upload(
         file: file.clone(),
         limit,
         size,
+        reads: reads.cloned(),
         msgs,
     };
     let handler = Handler::read(upload).map_err(|_| Unopened::OutOfMemory)?;
@@ -4392,6 +4460,7 @@ fn open_upload(
         file,
         limit: None,
         size: None,
+        reads: None,
         msgs,
     };
     let rewind = Handler::rewind(rewind).map_err(|_| Unopened::OutOfMemory)?;
@@ -4411,6 +4480,8 @@ struct UploadFile {
     /// The size measured as the upload was set up, which no read goes
     /// past (`per->uploadfilesize`); none if not known.
     size: Option<u64>,
+    /// Told that something was read, for an upload that may be tried again.
+    reads: Option<TryArc<nonblocking::Reads>>,
     /// Where a read cut at the size is warned of.
     msgs: Messages,
 }
@@ -4434,8 +4505,13 @@ impl ReadHandler for UploadFile {
         loop {
             match self.file.lock().expect("no panic holds it").read(buf) {
                 Ok(n) => {
-                    let n = self.within_size(n);
-                    return NonZeroUsize::new(n).map_or(Read::Eof, Read::Data);
+                    let Some(n) = NonZeroUsize::new(self.within_size(n)) else {
+                        return Read::Eof;
+                    };
+                    if let Some(reads) = &self.reads {
+                        reads.any.store(true, Ordering::Relaxed);
+                    }
+                    return Read::Data(n);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => return Read::Fail,
@@ -4968,7 +5044,12 @@ mod tests {
             setopts(&mut s, op, &run, &out, &config).ok()?;
         }
         if let Some(file) = upload {
-            upload_setopts(&mut easy, &run, open_upload(file, None, run.msgs).ok()?).ok()?;
+            upload_setopts(
+                &mut easy,
+                &run,
+                open_upload(file, None, None, run.msgs).ok()?,
+            )
+            .ok()?;
         }
         // As the run would: the options written as comments go before it.
         program.borrow_mut().perform().unwrap();
@@ -5623,10 +5704,12 @@ mod tests {
             wait_ms: 0,
             resumed_at: 4,
             kept: 0,
+            stdin_from: None,
         };
+        let reads = nonblocking::Reads::default();
         let get = || Attempt {
             result: Err(ErrorKind::PartialFile),
-            upload: false,
+            upload: None,
             method: tool::Method::Unset,
         };
         let resumable =
@@ -5650,7 +5733,10 @@ mod tests {
             (
                 "an upload",
                 Attempt {
-                    upload: true,
+                    upload: Some(Sent {
+                        name: b"-",
+                        reads: &reads,
+                    }),
                     ..get()
                 },
             ),

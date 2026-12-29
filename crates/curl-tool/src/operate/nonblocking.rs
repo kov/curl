@@ -123,14 +123,16 @@ impl Stdin {
         self.0.file.clone()
     }
 
-    /// What reads it for an attempt, which `limit` bounds.
+    /// What reads it for an attempt, which `limit` bounds, telling `reads`.
     pub(super) fn reader(
         &self,
         limit: Option<ReadLimit>,
+        reads: TryArc<Reads>,
     ) -> Result<Handler<dyn ReadHandler>, OutOfMemory> {
         Handler::read(Reader {
             stdin: self.clone(),
             limit,
+            reads,
         })
     }
 
@@ -221,15 +223,24 @@ fn wait_readable(file: &File, timeout: Duration) -> std::io::Result<u32> {
     poll(&mut fds, timeout)
 }
 
+/// What the reads of an attempt's upload found, for when it is over.
+#[derive(Debug, Default)]
+pub(super) struct Reads {
+    /// `--max-time` was spent: the attempt then fails as out of time,
+    /// whatever the transfer says (`per->readtimedout`).
+    pub(super) timed_out: AtomicBool,
+    /// Something was read, which another attempt needs again.
+    pub(super) any: AtomicBool,
+}
+
 /// `--max-time` as the tool's reads of what it uploads see it, counted
 /// from the attempt's start (`tool_read_cb`'s `per->start`).
 #[derive(Clone, Debug)]
 pub(super) struct ReadLimit {
     start: Instant,
     timeout: Duration,
-    /// Set when a read found the time spent: the attempt then fails as
-    /// out of time, whatever the transfer says (`per->readtimedout`).
-    timed_out: TryArc<AtomicBool>,
+    /// Told when a read finds the time spent.
+    reads: TryArc<Reads>,
 }
 
 /// What a wait before a read came to.
@@ -246,16 +257,16 @@ pub(super) enum Waited {
 }
 
 impl ReadLimit {
-    /// `timeout` from now, if there is one, telling `timed_out` when it is
+    /// `timeout` from now, if there is one, telling `reads` when it is
     /// spent.
     pub(super) fn starting_now(
         timeout: Option<Duration>,
-        timed_out: &TryArc<AtomicBool>,
+        reads: &TryArc<Reads>,
     ) -> Option<ReadLimit> {
         timeout.map(|timeout| ReadLimit {
             start: Instant::now(),
             timeout,
-            timed_out: timed_out.clone(),
+            reads: reads.clone(),
         })
     }
 
@@ -270,7 +281,7 @@ impl ReadLimit {
                 .checked_sub(self.start.elapsed())
                 .filter(|left| !left.is_zero())
             else {
-                self.timed_out.store(true, Ordering::Relaxed);
+                self.reads.timed_out.store(true, Ordering::Relaxed);
                 return Waited::TimedOut;
             };
             if let Some(waited) = wait_once(file, left) {
@@ -303,6 +314,7 @@ struct Reader {
     stdin: Stdin,
     /// `--max-time`.
     limit: Option<ReadLimit>,
+    reads: TryArc<Reads>,
 }
 
 impl ReadHandler for Reader {
@@ -330,7 +342,11 @@ impl ReadHandler for Reader {
             Err(_) => Read::Fail,
             Ok(n) => {
                 state.busy.store(false, Ordering::Relaxed);
-                NonZeroUsize::new(n).map_or(Read::Eof, Read::Data)
+                let Some(n) = NonZeroUsize::new(n) else {
+                    return Read::Eof;
+                };
+                self.reads.any.store(true, Ordering::Relaxed);
+                Read::Data(n)
             }
         }
     }

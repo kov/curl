@@ -518,7 +518,7 @@ impl Parallel<'_, '_, '_> {
             let settled = settle(per.op, run, &per.url, &easy, &per.out, ended, told);
             let attempt = Attempt {
                 result: settled,
-                upload: per.upload.is_some(),
+                upload: super::Sent::of(&per.upload, &per.reads),
                 method: per.method,
             };
             let again = per

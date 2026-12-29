@@ -758,3 +758,17 @@ witness: curl-sys-abi handle_tests::a_callback_within_a_callback_s_call_is_refus
                     let (frame, id) = (*lent).expect("matched as lent");
                     drop(home);
                     Ok(f(HomeRef::Frame(frame, id)))
+
+=== post fields that cannot be copied take the last ones with them
+file: crates/curl-sys-abi/src/setopt/mod.rs
+features: debug-hooks
+witness: curl-sys-abi handle_tests::post_fields_not_copied_leave_the_last_ones
+--- old
+            let copied = unsafe { copy_post_fields(p, size) }?;
+--- new
+            let copied = unsafe { copy_post_fields(p, size) };
+            if copied.is_err() {
+                shim.post.borrow_mut().fields = PostFields::None;
+                callbacks::sync_upload(options, me, set)?;
+            }
+            let copied = copied?;

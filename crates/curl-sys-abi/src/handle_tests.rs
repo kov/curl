@@ -8040,6 +8040,44 @@ fn a_list_not_copied_leaves_none() {
     }
 }
 
+/// A body that cannot be copied for want of memory fails the option with
+/// CURLE_OUT_OF_MEMORY, at whichever allocation it fails, and the one
+/// copied before is still the one sent, whole. Upstream's test 1756, which
+/// has the application's allocator fail, asks this of C.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn post_fields_not_copied_leave_the_last_ones() {
+    use curl_alloc::track::fail_once_after_here;
+    let c = curl_easy_init();
+    let set = |text: &CStr| {
+        let text = text.as_ptr().cast_mut().cast::<c_char>();
+        pointer(c, ffi::CURLOPT_COPYPOSTFIELDS, text)
+    };
+    let sent = || {
+        options(c, |o| match &o.upload {
+            UploadSource::Bytes(b) => (o.method, b.to_vec()),
+            _ => panic!("no copied fields"),
+        })
+    };
+    let mut refusals = 0;
+    for limit in 0.. {
+        assert_eq!(set(c"first"), CURLE_OK);
+        assert_eq!(sent(), (Method::Post, b"first".to_vec()));
+        let (code, refused) = fail_once_after_here(limit, || set(c"second"));
+        if !refused {
+            assert_eq!(code, CURLE_OK);
+            assert_eq!(sent(), (Method::Post, b"second".to_vec()));
+            break;
+        }
+        assert_eq!(code, ffi::CURLE_OUT_OF_MEMORY, "{limit}");
+        assert_eq!(sent(), (Method::Post, b"first".to_vec()), "{limit}");
+        refusals += 1;
+    }
+    assert!(refusals > 0, "a copy is refused");
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+}
+
 /// An HSTS file that cannot join those named before for want of memory
 /// leaves none named, as C frees its list when the copy with the new
 /// name fails (`Curl_frzn_strs_add`); one refused before it is named

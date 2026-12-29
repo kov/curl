@@ -115,6 +115,14 @@ extend_stream(inner, id, request.window)
 --- new
 extend_stream(inner, id, 0)
 
+=== a request sent again has the priority it was made with
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 a_priority_changed_is_told_again_with_its_request
+--- old
+    if let Some(value) = &request.priority {
+--- new
+    if let Some(value) = request.priority.as_ref().filter(|_| false) {
+
 === a body sent again goes on from where it was refused
 file: crates/curl-ngtcp2/src/lib.rs
 witness: curl-ngtcp2 refused_early_data_is_sent_again

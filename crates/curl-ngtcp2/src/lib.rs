@@ -568,6 +568,32 @@ fn submit(h3: *mut sys::nghttp3_conn, stream: i64, nva: &[sys::nghttp3_nv], body
     }
 }
 
+/// Give the HTTP/3 connection `h3` the request whose fields are `nva` on
+/// the stream it had, and the priority told of it since: whether it took
+/// the request.
+fn submit_again(
+    h3: *mut sys::nghttp3_conn,
+    request: &EarlyRequest,
+    nva: &[sys::nghttp3_nv],
+) -> bool {
+    if submit(h3, request.stream, nva, request.body) != 0 {
+        return false;
+    }
+    if let Some(value) = &request.priority {
+        // Refused, it is dropped, as the option drops it.
+        // SAFETY: the HTTP/3 connection, and the value, which it copies.
+        unsafe {
+            sys::nghttp3_conn_set_client_stream_priority(
+                h3,
+                request.stream,
+                value.as_ptr(),
+                value.len(),
+            )
+        };
+    }
+    true
+}
+
 /// The peer refused the early data that carried `requests`: QUIC forgets
 /// every stream of it, HTTP/3 begins again with the peer's own limits, and
 /// each request is sent from the start on a stream of the id it had, as a
@@ -627,22 +653,9 @@ unsafe fn send_again(inner: *mut Inner, requests: Vec<EarlyRequest>) -> Result<(
             unsafe { (*inner).unopened = true };
         }
         let nva = nva_of(request.fields()).map_err(|_| no_memory())?;
-        if opened && request.live && submit(h3, id, &nva, request.body) == 0 {
+        if opened && request.live && submit_again(h3, request, &nva) {
             // SAFETY: as above.
             unsafe { extend_stream(inner, id, request.window) };
-            if let Some(value) = &request.priority {
-                // Refused, it is dropped, as the option drops it.
-                // SAFETY: the HTTP/3 connection, and the value, which it
-                // copies.
-                unsafe {
-                    sys::nghttp3_conn_set_client_stream_priority(
-                        h3,
-                        id,
-                        value.as_ptr(),
-                        value.len(),
-                    )
-                };
-            }
             let event = StreamEvent::Reopened { body: request.body };
             // SAFETY: inside the call, holding nothing of the state.
             unsafe { tell_stream(inner, id, event) };
@@ -3157,5 +3170,102 @@ mod tests {
         b.ack(usize::MAX);
         assert_eq!(b.in_flight, 0);
         assert_eq!(b.buffered(), BODY_HELD - CHUNK + 2 - 3 * CHUNK);
+    }
+
+    /// What the HTTP/3 connection `h3` has to send on its control stream.
+    fn control_bytes(h3: *mut sys::nghttp3_conn, control: i64) -> Vec<u8> {
+        let mut got = Vec::new();
+        loop {
+            let (mut sid, mut fin, mut vecs) = (-1, 0, empty());
+            // SAFETY: the connection, out pointers and the pieces.
+            let n = unsafe {
+                sys::nghttp3_conn_writev_stream(
+                    h3,
+                    &mut sid,
+                    &mut fin,
+                    vecs.as_mut_ptr(),
+                    vecs.len(),
+                )
+            };
+            let n = usize::try_from(n).unwrap();
+            if sid < 0 {
+                return got;
+            }
+            let mut len = 0;
+            for v in &vecs[..n] {
+                len += v.len;
+                if sid == control {
+                    // SAFETY: a piece the library holds until it is
+                    // acknowledged.
+                    got.extend_from_slice(unsafe { core::slice::from_raw_parts(v.base, v.len) });
+                }
+            }
+            // SAFETY: the connection, and what it just handed.
+            let rc = unsafe { sys::nghttp3_conn_add_write_offset(h3, sid, len) };
+            assert_eq!(rc, 0);
+        }
+    }
+
+    /// A request sent again after its early data was refused has the
+    /// priority told of it since told again, in a PRIORITY_UPDATE naming
+    /// its stream (RFC 9218, section 7.2); one never told of has none.
+    #[test]
+    fn a_priority_changed_is_told_again_with_its_request() {
+        const PRIORITY_UPDATE: [u8; 4] = [0x80, 0x0f, 0x07, 0x00];
+        let sent = |priority: Option<&str>| {
+            // SAFETY: all zeroes is a valid value, the defaults set over it.
+            let mut settings: sys::nghttp3_settings = unsafe { core::mem::zeroed() };
+            let mut h3 = ptr::null_mut();
+            // SAFETY: settings of the version named.
+            unsafe {
+                sys::nghttp3_settings_default_versioned(
+                    sys::NGHTTP3_SETTINGS_VERSION,
+                    &mut settings,
+                )
+            };
+            // SAFETY: settings and callbacks, copied, and an out pointer;
+            // no callback a write calls reads the user data.
+            let rc = unsafe {
+                sys::nghttp3_conn_client_new_versioned(
+                    &mut h3,
+                    sys::NGHTTP3_CALLBACKS_VERSION,
+                    &H3_CALLBACKS,
+                    sys::NGHTTP3_SETTINGS_VERSION,
+                    &settings,
+                    ptr::null(),
+                    ptr::null_mut(),
+                )
+            };
+            assert_eq!(rc, 0);
+            // The three streams a client opens.
+            // SAFETY: the connection.
+            let rc = unsafe { sys::nghttp3_conn_bind_control_stream(h3, 2) };
+            assert_eq!(rc, 0);
+            // SAFETY: the connection.
+            let rc = unsafe { sys::nghttp3_conn_bind_qpack_streams(h3, 6, 10) };
+            assert_eq!(rc, 0);
+            let fields: [(&[u8], &[u8]); 4] = [
+                (b":method", b"GET"),
+                (b":scheme", b"https"),
+                (b":authority", b"localhost"),
+                (b":path", b"/"),
+            ];
+            let mut request = EarlyRequest::of(&fields, false).unwrap();
+            request.stream = 4;
+            request.live = true;
+            request.priority = priority.map(str::to_owned);
+            let nva = nva_of(request.fields()).unwrap();
+            assert!(submit_again(h3, &request, &nva));
+            let got = control_bytes(h3, 2);
+            // SAFETY: the connection, freed once.
+            unsafe { sys::nghttp3_conn_del(h3) };
+            got
+        };
+        let told = [&PRIORITY_UPDATE[..], &[6, 4], b"u=1,i"].concat();
+        let got = sent(Some("u=1,i"));
+        assert!(got.ends_with(&told), "{got:x?}");
+        let none = sent(None);
+        assert!(!none.is_empty(), "its SETTINGS went");
+        assert!(!none.windows(4).any(|w| w == PRIORITY_UPDATE), "{none:x?}");
     }
 }

@@ -55,10 +55,14 @@ const BUCKETS: usize = 63;
 /// (`MAX_COOKIE_LINE`).
 const MAX_LINE: usize = 5000;
 
-/// What `cookie_load` reads a file's line into holds this much, its
-/// newline and the zero that ends its string counted (`DYN_APRINTF + 2`):
-/// a longer line stops the file.
-const FILE_LINE_LIMIT: usize = 8_000_000 + 2;
+/// The longest row a cookie is written as, without its end: what
+/// `curl_maprintf` makes at most (`DYN_APRINTF - 1`).
+const LONGEST_ROW: usize = 8_000_000 - 1;
+
+/// What `cookie_load` reads a file's line into holds this much: the
+/// longest row, its end (CRLF on Windows) and the zero that ends its
+/// string (`DYN_APRINTF + 2`). A longer line stops the file.
+const FILE_LINE_LIMIT: usize = LONGEST_ROW + 2 + 1;
 
 /// The most a cookie's name and value may hold together (`MAX_NAME`).
 const MAX_NAME: usize = 4096;
@@ -265,8 +269,11 @@ impl Cookie {
     }
 
     /// The cookie as a line of a Netscape file, without its end
-    /// (`get_netscape_format`).
+    /// (`get_netscape_format`). A row longer than the reader takes would
+    /// stop the file at the next load, and is not made: C's
+    /// `curl_maprintf` fails there, as if out of memory.
     pub(crate) fn netscape(&self, out: &mut Vec<u8>) -> Result<(), OutOfMemory> {
+        let start = out.len();
         if self.http_only {
             out.try_extend_from_slice(b"#HttpOnly_")?;
         }
@@ -292,6 +299,9 @@ impl Cookie {
                 out.try_extend_from_slice(b"\t")?;
             }
             out.try_extend_from_slice(field)?;
+        }
+        if out.len() - start > LONGEST_ROW {
+            return Err(OutOfMemory);
         }
         Ok(())
     }

@@ -243,6 +243,35 @@ fn a_jar_written_is_read_back_whole() {
     assert_eq!(sorted_lines(&again), sorted_lines(&out));
 }
 
+/// The longest row there is, is read back; a cookie whose row would be
+/// longer than the reader takes fails the whole file, as C's does, and
+/// leaves no file whose cookies after it are lost.
+#[test]
+fn a_row_too_long_to_read_back_is_not_written() {
+    let load = |file: &[u8]| {
+        let mut jar = Jar::default();
+        jar.load(file, false, false, None, NOW, &mut 0, |_| {})
+            .unwrap();
+        jar
+    };
+    let row = |len: usize| {
+        let mut row = b"example.com\tFALSE\t/\tFALSE\t0\tn\t".to_vec();
+        row.resize(len, b'v');
+        row.push(b'\n');
+        row
+    };
+    let after = b"example.com\tFALSE\t/\tFALSE\t0\tafter\t1\n";
+    let mut out = Vec::new();
+    let mut jar = load(&[&row(LONGEST_ROW)[..], after].concat());
+    jar.file(NOW, &mut out).unwrap();
+    assert_eq!(load(&out).len(), 2);
+
+    // One more is read, but not written.
+    let mut jar = load(&[&row(LONGEST_ROW + 1)[..], after].concat());
+    assert_eq!(jar.len(), 2);
+    assert_eq!(jar.file(NOW, &mut Vec::new()), Err(OutOfMemory));
+}
+
 #[test]
 fn drops_what_c_drops() {
     let mut jar = running();

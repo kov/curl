@@ -605,30 +605,23 @@ mod windows_tests {
 
     #[test]
     fn waits_out_its_timeout_with_nothing_ready() {
+        // The 30 ms asked for, less what Winsock's `select` and the clock
+        // that measures it differ by: 29.93 ms seen.
+        const WAITED: Duration = Duration::from_millis(29);
         let (_a, b) = pair();
         let mut fds = [PollFd::new(b.as_socket(), Events::IN)];
         let start = Instant::now();
         assert_eq!(poll(&mut fds, Duration::from_millis(30)).unwrap(), 0);
-        assert!(
-            start.elapsed() >= Duration::from_millis(30),
-            "{:?}",
-            start.elapsed()
-        );
+        assert!(start.elapsed() >= WAITED, "{:?}", start.elapsed());
         let start = Instant::now();
         assert_eq!(poll(&mut [], Duration::from_millis(30)).unwrap(), 0);
-        assert!(
-            start.elapsed() >= Duration::from_millis(30),
-            "no sockets: a sleep"
-        );
+        assert!(start.elapsed() >= WAITED, "no sockets: a sleep");
         // Asked for nothing, a socket is in no set: a sleep too, as
         // Winsock's `select` refuses empty sets.
         let mut fds = [PollFd::new(b.as_socket(), Events::NONE)];
         let start = Instant::now();
         assert_eq!(poll(&mut fds, Duration::from_millis(30)).unwrap(), 0);
-        assert!(
-            start.elapsed() >= Duration::from_millis(30),
-            "nothing asked: a sleep"
-        );
+        assert!(start.elapsed() >= WAITED, "nothing asked: a sleep");
     }
 
     #[test]

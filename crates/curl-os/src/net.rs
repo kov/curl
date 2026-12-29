@@ -3809,6 +3809,17 @@ mod windows_tests {
         std::mem::forget(Winsock::start().unwrap());
     }
 
+    /// Held by a test that starts a program, and by one that closes a
+    /// socket for its peer to see: a program started meanwhile inherits
+    /// the socket, as C's sockets are inherited (`new_socket`), and the
+    /// connection then ends only with the program, by a reset.
+    fn no_heirs() -> curl_alloc::LockGuard<'static, ()> {
+        static STARTING: curl_alloc::Lock<()> = curl_alloc::Lock::new(());
+        STARTING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// The int value of option `name` at `level` on `s`.
     fn option(s: BorrowedSocket<'_>, level: i32, name: i32) -> i32 {
         // Zero first: Winsock writes a `BOOLEAN` option's one byte alone.
@@ -3873,6 +3884,7 @@ mod windows_tests {
             println!("winsock child: ok");
             return;
         }
+        let _alone = no_heirs();
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "net::windows_tests::sockets_need_winsock_started",
@@ -3932,9 +3944,11 @@ mod windows_tests {
     #[test]
     fn a_refused_connect_reports_why() {
         started();
-        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // Bound and not listening, so no other test's listener has it.
+        let any = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let held = open(any, Protocol::Tcp, false).unwrap();
+        held.bind(any).unwrap();
         let addr = held.local_addr().unwrap();
-        drop(held);
         let s = open(addr, Protocol::Tcp, true).unwrap();
         s.set(SocketOption::NoSynRetransmissions).unwrap();
         let err = match s.connect(addr) {
@@ -4096,6 +4110,7 @@ mod windows_tests {
     #[test]
     fn an_adopted_socket_is_the_socket_s() {
         started();
+        let _alone = no_heirs();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let raw = open(addr, Protocol::Tcp, false).unwrap().into_raw();
@@ -4109,7 +4124,8 @@ mod windows_tests {
         );
         s.set_nonblocking().unwrap();
         assert_eq!(s.recv(&mut [0u8; 4]).unwrap(), Recv::WouldBlock);
-        let (mut peer, _) = listener.accept().unwrap();
+        let (mut peer, from) = listener.accept().unwrap();
+        assert_eq!(from, s.local_addr().unwrap());
         drop(s);
         assert_eq!(
             std::io::Read::read(&mut peer, &mut [0; 1]).unwrap(),
@@ -4230,6 +4246,7 @@ mod windows_tests {
     #[test]
     fn the_host_name_is_the_system_s() {
         started();
+        let _alone = no_heirs();
         let out = std::process::Command::new("hostname").output().unwrap();
         let printed = String::from_utf8(out.stdout).unwrap();
         let mut buf = [0xffu8; 1025];

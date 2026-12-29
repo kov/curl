@@ -262,6 +262,8 @@ impl Decoder {
     fn next_frame(&mut self) {
         *self = Decoder {
             ongoing: self.ongoing,
+            // The server's CLOSE stays seen, whatever it sends after it.
+            seen_close: self.seen_close,
             ..Decoder::new()
         };
     }

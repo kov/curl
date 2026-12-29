@@ -515,3 +515,11 @@ features: test-util
 --- new
             let conn = lease.get().ws_lend().expect("a WebSocket");
             cx.lending_ws(conn, |cx| self.base.pipeline.body(cx, rest))?;
+
+=== a frame after the server's CLOSE makes it unseen
+file: crates/curl-core/src/proto/ws/frame.rs
+witness: curl-core proto::http::tests::ws::a_close_with_frames_after_it_ends_the_receiving
+--- old
+            seen_close: self.seen_close,
+--- new
+            seen_close: false,

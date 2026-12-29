@@ -617,6 +617,29 @@ fn the_server_s_close_ends_the_receiving() {
     ended_unmarked(&ran);
 }
 
+/// A CLOSE ends the transfer though more frames came in one read after
+/// it, whole or in part: those are given, and nothing more is awaited.
+/// Run on C: it ends at once, the frame after the CLOSE delivered.
+#[test]
+fn a_close_with_frames_after_it_ends_the_receiving() {
+    for (after, body) in [
+        (&b"\x81\x03abc"[..], &b"x\x03\xe8abc"[..]),
+        (b"\x81\x03ab", b"x\x03\xe8ab"),
+        (b"\x81", b"x\x03\xe8"),
+    ] {
+        let mut reply = SWITCH.to_vec();
+        reply.extend_from_slice(b"\x81\x01x\x88\x02\x03\xe8");
+        reply.extend_from_slice(after);
+        let ran = run("/", &reply, false, |o| {
+            let url = format!("ws://127.0.0.1:{PORT}/");
+            o.set_url(Some(url.as_bytes())).unwrap();
+            o.limits.total = crate::time::TimeLimit::from_millis(10_000);
+        });
+        assert_eq!(ran.result, Ok(()), "{after:?}");
+        assert_eq!(ran.seen.body(), body);
+    }
+}
+
 /// A CLOSE that comes in one read with the 101 ends the transfer as one
 /// that comes later does.
 #[test]

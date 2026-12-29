@@ -617,6 +617,21 @@ fn the_server_s_close_ends_the_receiving() {
     ended_unmarked(&ran);
 }
 
+/// A CLOSE that comes in one read with the 101 ends the transfer as one
+/// that comes later does.
+#[test]
+fn a_close_with_the_101_ends_the_receiving() {
+    let mut reply = SWITCH.to_vec();
+    reply.extend_from_slice(b"\x81\x01x\x88\x02\x03\xe8");
+    let ran = run("/", &reply, false, |o| {
+        let url = format!("ws://127.0.0.1:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.limits.total = crate::time::TimeLimit::from_millis(10_000);
+    });
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(ran.seen.body(), b"x\x03\xe8");
+}
+
 /// The transfer's connection was not kept, for its scheme and not for a
 /// mark on it (`PROTOPT_CONN_REUSE`).
 fn ended_unmarked(ran: &Ran) {

@@ -239,17 +239,17 @@ features: test-util
         };
 
 === a WebSocket keeps receiving after the server's CLOSE
-file: crates/curl-core/src/proto/http.rs
+file: crates/curl-core/src/proto/http/ws.rs
 witness: curl-core proto::http::tests::ws::the_server_s_close_ends_the_receiving
 features: test-util
 --- old
-                    if self.base.pipeline.websocket_recv_over() {
-                        self.stage = Stage::Done;
-                    }
+        if self.base.pipeline.websocket_recv_over() {
+            self.stage = Stage::Done;
+        }
 --- new
-                    if false && self.base.pipeline.websocket_recv_over() {
-                        self.stage = Stage::Done;
-                    }
+        if false && self.base.pipeline.websocket_recv_over() {
+            self.stage = Stage::Done;
+        }
 
 === a WebSocket's CLOSE is seen as its head is read, before its payload
 file: crates/curl-core/src/proto/ws/frame.rs
@@ -505,3 +505,13 @@ features: test-util
             if n < read {
 --- new
             if n > read {
+
+=== a CLOSE that comes with the 101 does not end the receiving
+file: crates/curl-core/src/proto/http/ws.rs
+witness: curl-core proto::http::tests::ws::a_close_with_the_101_ends_the_receiving
+features: test-util
+--- old
+            self.ws_frames(cx, lease, rest)?;
+--- new
+            let conn = lease.get().ws_lend().expect("a WebSocket");
+            cx.lending_ws(conn, |cx| self.base.pipeline.body(cx, rest))?;

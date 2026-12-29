@@ -2786,15 +2786,8 @@ impl Request {
                 }
                 Stage::Head => input = self.head_input(cx, lease, input, false)?,
                 Stage::Body(Body::WebSocket) => {
-                    let conn = lease
-                        .get()
-                        .ws_lend()
-                        .expect("a WebSocket's connection speaks it");
-                    cx.lending_ws(conn, |cx| self.base.pipeline.body(cx, input))?;
+                    self.ws_frames(cx, lease, input)?;
                     input = &[];
-                    if self.base.pipeline.websocket_recv_over() {
-                        self.stage = Stage::Done;
-                    }
                 }
                 Stage::Body(Body::Length | Body::UntilClose | Body::Stream) => {
                     self.base.pipeline.body(cx, input)?;

@@ -339,12 +339,28 @@ impl Request {
             self.ws_upload(cx, lease, raw)?;
         }
         if !rest.is_empty() {
-            let conn = lease
-                .get()
-                .ws_lend()
-                .expect("a WebSocket's connection speaks it");
-            cx.lending_ws(conn, |cx| self.base.pipeline.body(cx, rest))?;
+            self.ws_frames(cx, lease, rest)?;
         }
         Ok(0)
+    }
+
+    /// Frames came, with the 101 or after it: they are decoded and
+    /// delivered, and the server's CLOSE among them ends what the transfer
+    /// receives.
+    pub(super) fn ws_frames<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+        frames: &[u8],
+    ) -> Result<(), ErrorKind> {
+        let conn = lease
+            .get()
+            .ws_lend()
+            .expect("a WebSocket's connection speaks it");
+        cx.lending_ws(conn, |cx| self.base.pipeline.body(cx, frames))?;
+        if self.base.pipeline.websocket_recv_over() {
+            self.stage = Stage::Done;
+        }
+        Ok(())
     }
 }

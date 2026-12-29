@@ -96,6 +96,10 @@ impl Part<Below<'_>> for Under {
 }
 
 impl Layer for Under {
+    fn reuse(&self) -> Reuse {
+        Reuse::Fit
+    }
+
     fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, _: &mut [u8]) -> io::Result<Recv> {
         Ok(Recv::WouldBlock)
     }
@@ -121,6 +125,10 @@ fn a_tunnel_s_goodbye_ends_with_its_proxy_s_connection() {
     impl Part<Below<'_>> for Taking {}
 
     impl Layer for Taking {
+        fn reuse(&self) -> Reuse {
+            Reuse::Fit
+        }
+
         fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, _: &mut [u8]) -> io::Result<Recv> {
             Ok(match self.ends {
                 true => Recv::Eof,
@@ -201,6 +209,10 @@ struct Flood {
 impl Part<Below<'_>> for Flood {}
 
 impl Layer for Flood {
+    fn reuse(&self) -> Reuse {
+        Reuse::Fit
+    }
+
     fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, buf: &mut [u8]) -> io::Result<Recv> {
         let reads = 1 + self
             .reads

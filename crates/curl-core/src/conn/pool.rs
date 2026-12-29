@@ -14,7 +14,7 @@ use super::connect::{
     ConnCx, ConnectError, ConnectMachine, DriveOptions, Drove, Progress, SetupNames,
 };
 use super::io::{Closer, Events, Socket, SocketKey};
-use super::layer::{Alive, LayerAnswer, LayerQuery, Silent};
+use super::layer::{Alive, LayerAnswer, LayerQuery, Reuse, Silent};
 use super::mux::Mux as _;
 use super::shutdown::{ConnSettings, Exits, discard, terminate_unmade};
 use super::{
@@ -275,7 +275,11 @@ impl Conn {
 
     /// The same, but for its protocol's exchange: marked so, or spent.
     fn marked_to_close(&self) -> bool {
-        self.close || matches!(self.query(LayerQuery::Spent), Some(LayerAnswer::Spent))
+        self.close
+            || match &self.transport {
+                Transport::Stream(stream) => stream.reuse() == Reuse::Spent,
+                Transport::Datagram(_) | Transport::Local => false,
+            }
     }
 
     /// It is to be kept up while its transfer moves nothing: its session

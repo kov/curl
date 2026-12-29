@@ -37,6 +37,10 @@ impl crate::conn::layer::Part<crate::conn::layer::Below<'_>> for Logged {
 }
 
 impl crate::conn::layer::Layer for Logged {
+    fn reuse(&self) -> crate::conn::layer::Reuse {
+        crate::conn::layer::Reuse::Fit
+    }
+
     fn recv(
         &mut self,
         cx: &mut dyn crate::conn::layer::LayerCx,
@@ -128,6 +132,10 @@ impl crate::conn::layer::Part<crate::conn::layer::Below<'_>> for Awaits {
 }
 
 impl crate::conn::layer::Layer for Awaits {
+    fn reuse(&self) -> crate::conn::layer::Reuse {
+        crate::conn::layer::Reuse::Fit
+    }
+
     fn recv(
         &mut self,
         cx: &mut dyn crate::conn::layer::LayerCx,

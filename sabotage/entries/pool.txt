@@ -900,9 +900,9 @@ witness: curl-core proto::http::tests::a_clear_connection_serves_no_transfer_req
 file: crates/curl-core/src/conn/pool.rs
 witness: curl-core conn::pool::tests::a_connection_whose_layer_failed_is_not_kept
 --- old
-        self.close || matches!(self.query(LayerQuery::Spent), Some(LayerAnswer::Spent))
+                Transport::Stream(stream) => stream.reuse() == Reuse::Spent,
 --- new
-        self.close || false
+                Transport::Stream(stream) => stream.reuse() == Reuse::Spent && false,
 
 === a SASL connection serves a transfer that would log in otherwise
 file: crates/curl-core/src/conn/mod.rs

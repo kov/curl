@@ -532,6 +532,10 @@ impl Part<Below<'_>> for Under {
 }
 
 impl Layer for Under {
+    fn reuse(&self) -> Reuse {
+        Reuse::Fit
+    }
+
     fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, _: &mut [u8]) -> io::Result<Recv> {
         Ok(Recv::WouldBlock)
     }
@@ -726,6 +730,10 @@ struct Kept(Arc<std::sync::atomic::AtomicUsize>);
 impl Part<Below<'_>> for Kept {}
 
 impl Layer for Kept {
+    fn reuse(&self) -> Reuse {
+        Reuse::Fit
+    }
+
     fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, _: &mut [u8]) -> io::Result<Recv> {
         Ok(Recv::WouldBlock)
     }
@@ -795,7 +803,7 @@ fn a_tunnel_is_the_h3_proxy_filter() {
     );
     // A tunnel that failed does not close its connection, as C's
     // `connclose` is a deferred handshake's alone.
-    assert_eq!(p.query(LayerQuery::Spent), None);
+    assert_eq!(p.reuse(), Reuse::Fit);
 }
 
 /// The layer above's bytes go as the stream's body as far as the

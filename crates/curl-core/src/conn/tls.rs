@@ -13,7 +13,7 @@ use curl_alloc::{OutOfMemory, TryVec as _, try_box};
 
 use super::io::{Events, Recv, Sent};
 use super::layer::{
-    Alive, Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting,
+    Alive, Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting, Reuse,
 };
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
@@ -461,15 +461,23 @@ impl Part<Below<'_>> for TlsLayer {
                 PeerState::Failed(kind) => Some(LayerAnswer::Failure(kind)),
                 _ => None,
             },
-            LayerQuery::Spent => {
-                matches!(self.peer_state, PeerState::Failed(_) | PeerState::Broken)
-                    .then_some(LayerAnswer::Spent)
-            }
         }
     }
 }
 
 impl Layer for TlsLayer {
+    /// A session whose handshake or records failed is asked for nothing
+    /// again (`ssl_cf_connect_deferred`'s `connclose`).
+    fn reuse(&self) -> Reuse {
+        match self.peer_state {
+            PeerState::Shaking { .. }
+            | PeerState::Awaiting { .. }
+            | PeerState::Going { .. }
+            | PeerState::Open { .. } => Reuse::Fit,
+            PeerState::Failed(_) | PeerState::Broken => Reuse::Spent,
+        }
+    }
+
     /// A handshake put off goes on with no early data (`ssl_cf_recv`).
     fn recv(
         &mut self,
@@ -1243,7 +1251,7 @@ mod tests {
         assert_eq!(cleared, Some(Ok(Parting::Done)));
         // Its connection serves no request again, and the failure was
         // the transfer's as it came: none is kept to name.
-        assert_eq!(layer.query(LayerQuery::Spent), Some(LayerAnswer::Spent));
+        assert_eq!(layer.reuse(), Reuse::Spent);
         assert_eq!(layer.query(LayerQuery::Failure), None);
     }
 
@@ -1348,7 +1356,7 @@ mod tests {
             assert!(layer.recv(cx, below.reborrow(), &mut out).is_err());
             let got = layer.recv(cx, below.reborrow(), &mut out).unwrap();
             assert_eq!(got, Recv::Data(NonZeroUsize::MIN));
-            assert_eq!(layer.query(LayerQuery::Spent), None);
+            assert_eq!(layer.reuse(), Reuse::Fit);
             assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
         assert_eq!(reached, ["recv", "recv", "shutdown"]);
@@ -1356,7 +1364,7 @@ mod tests {
             assert!(layer.send(cx, below.reborrow(), b"ab").is_err());
             let sent = layer.send(cx, below.reborrow(), b"ab").unwrap();
             assert_eq!(sent, Sent::Bytes(NonZeroUsize::new(2).unwrap()));
-            assert_eq!(layer.query(LayerQuery::Spent), None);
+            assert_eq!(layer.reuse(), Reuse::Fit);
             assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
         assert_eq!(reached, ["send", "send", "shutdown"]);
@@ -1370,7 +1378,7 @@ mod tests {
             assert!(layer.send(cx, below.reborrow(), b"a").is_err());
             let sent = layer.send(cx, below.reborrow(), b"ab").unwrap();
             assert_eq!(sent, Sent::Bytes(NonZeroUsize::new(2).unwrap()));
-            assert_eq!(layer.query(LayerQuery::Spent), None);
+            assert_eq!(layer.reuse(), Reuse::Fit);
             assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
         assert_eq!(reached, ["send", "send", "shutdown"]);
@@ -1558,7 +1566,7 @@ mod tests {
             let failure = Some(LayerAnswer::Failure(ErrorKind::SslConnectError));
             assert_eq!(layer.query(LayerQuery::Failure), failure);
             // Its connection serves no request again.
-            assert_eq!(layer.query(LayerQuery::Spent), Some(LayerAnswer::Spent));
+            assert_eq!(layer.reuse(), Reuse::Spent);
             let mut out = [0u8; 4];
             assert!(layer.recv(cx, below, &mut out).is_err());
             assert_eq!(cx.0, None, "nothing told of a handshake that failed");

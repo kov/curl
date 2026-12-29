@@ -3495,6 +3495,10 @@ pub(crate) mod tests {
     impl crate::conn::part::Part<Below<'_>> for Stuck {}
 
     impl crate::conn::layer::Layer for Stuck {
+        fn reuse(&self) -> crate::conn::layer::Reuse {
+            crate::conn::layer::Reuse::Fit
+        }
+
         fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, _: &mut [u8]) -> io::Result<Recv> {
             Ok(Recv::WouldBlock)
         }

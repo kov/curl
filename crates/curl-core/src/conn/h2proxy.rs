@@ -12,7 +12,7 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 
 use super::buf::HeldBytes;
 use super::io::{Events, Recv, Sent};
-use super::layer::{Alive, Below, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting};
+use super::layer::{Alive, Below, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting, Reuse};
 use crate::bufq::{ChunkQueue, Passed};
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
@@ -990,6 +990,12 @@ impl Part<Below<'_>> for H2Proxy {
 }
 
 impl Layer for H2Proxy {
+    /// A tunnel that failed is fit still, as C closes no connection for
+    /// it: whether its session lives says the rest.
+    fn reuse(&self) -> Reuse {
+        Reuse::Fit
+    }
+
     /// The tunnel's DATA as they come, the stream's window opened by as
     /// much as is read (`cf_h2_proxy_recv`).
     fn recv(&mut self, cx: &mut dyn LayerCx, below: Below<'_>, buf: &mut [u8]) -> io::Result<Recv> {

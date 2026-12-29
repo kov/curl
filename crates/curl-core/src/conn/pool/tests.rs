@@ -2246,6 +2246,10 @@ impl crate::conn::layer::Part<crate::conn::layer::Below<'_>> for Pieces {
 }
 
 impl crate::conn::layer::Layer for Pieces {
+    fn reuse(&self) -> crate::conn::layer::Reuse {
+        crate::conn::layer::Reuse::Fit
+    }
+
     fn recv(
         &mut self,
         _: &mut dyn crate::conn::layer::LayerCx,

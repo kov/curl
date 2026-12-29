@@ -79,11 +79,6 @@ pub(crate) enum LayerQuery {
     /// What a layer's send or receive failed with, where it names the
     /// transfer's error: a handshake put off failing as it goes on.
     Failure,
-    /// The layer can serve no request again, and so neither can its
-    /// connection: a handshake put off for early data that failed
-    /// (`ssl_cf_connect_deferred`'s `connclose`). A tunnel that failed
-    /// does not say so, as C's do not.
-    Spent,
     /// The filter of the tunnel through a proxy, when a layer is it:
     /// `H2-PROXY`'s, a stream of an HTTP/2 session.
     Tunnel,
@@ -103,9 +98,17 @@ pub(crate) enum LayerAnswer<'a> {
     TlsWaits(crate::tls::TlsWait),
     TlsDeferred,
     Failure(ErrorKind),
-    Spent,
     Tunnel(Component),
     Maintained,
+}
+
+/// Whether a layer, and with it its connection, can serve another
+/// request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reuse {
+    Fit,
+    /// It can serve none, whatever its socket says.
+    Spent,
 }
 
 /// What a layer reaches while it works: the time, and each capability of
@@ -522,6 +525,11 @@ pub(crate) trait Layer: for<'a> Part<Below<'a>> + Send + fmt::Debug {
 
     /// Send from `bytes`, which is not empty, through the layers below.
     fn send(&mut self, cx: &mut dyn LayerCx, below: Below<'_>, bytes: &[u8]) -> io::Result<Sent>;
+
+    /// Whether it can serve another request, as it stands. Each layer
+    /// says so for itself, and none by leaving it out: a connection is
+    /// kept only if every layer of it is fit.
+    fn reuse(&self) -> Reuse;
 
     /// The end of what goes, sent with no bytes (C's `xfer_send` of none
     /// with its `eos`): whether it went, or is to be sent again, as a
@@ -972,6 +980,16 @@ impl LayerStack {
             .fold(wanted, |wanted, layer| layer.adjust_pollset(wanted))
     }
 
+    /// Whether its layers can serve another request: one that cannot
+    /// spends the connection.
+    pub(crate) fn reuse(&self) -> Reuse {
+        let mut layers = self.layers.iter().flat_map(|l| l.iter());
+        match layers.any(|layer| layer.reuse() == Reuse::Spent) {
+            true => Reuse::Spent,
+            false => Reuse::Fit,
+        }
+    }
+
     /// The answer of the topmost layer that answers `q`.
     pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         self.layers
@@ -1191,6 +1209,10 @@ impl Part<Below<'_>> for Lingering {
 
 #[cfg(any(test, feature = "test-util"))]
 impl Layer for Lingering {
+    fn reuse(&self) -> Reuse {
+        Reuse::Fit
+    }
+
     fn recv(&mut self, cx: &mut dyn LayerCx, below: Below<'_>, buf: &mut [u8]) -> io::Result<Recv> {
         below.recv(cx, buf)
     }
@@ -1237,6 +1259,10 @@ pub(crate) mod testing {
     }
 
     impl Layer for WantsOut {
+        fn reuse(&self) -> Reuse {
+            Reuse::Fit
+        }
+
         fn recv(
             &mut self,
             cx: &mut dyn LayerCx,
@@ -1269,6 +1295,10 @@ pub(crate) mod testing {
     }
 
     impl Layer for Asked {
+        fn reuse(&self) -> Reuse {
+            Reuse::Fit
+        }
+
         fn recv(
             &mut self,
             cx: &mut dyn LayerCx,
@@ -1298,13 +1328,16 @@ pub(crate) mod testing {
         fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
             match q {
                 LayerQuery::Failure => Some(LayerAnswer::Failure(self.0)),
-                LayerQuery::Spent => Some(LayerAnswer::Spent),
                 _ => None,
             }
         }
     }
 
     impl Layer for Failed {
+        fn reuse(&self) -> Reuse {
+            Reuse::Spent
+        }
+
         fn recv(
             &mut self,
             cx: &mut dyn LayerCx,
@@ -1335,6 +1368,10 @@ pub(crate) mod testing {
     impl Part<Below<'_>> for Upper {}
 
     impl Layer for Upper {
+        fn reuse(&self) -> Reuse {
+            Reuse::Fit
+        }
+
         fn recv(
             &mut self,
             cx: &mut dyn LayerCx,
@@ -1380,6 +1417,10 @@ pub(crate) mod testing {
     }
 
     impl Layer for Holdback {
+        fn reuse(&self) -> Reuse {
+            Reuse::Fit
+        }
+
         fn recv(
             &mut self,
             cx: &mut dyn LayerCx,
@@ -1427,6 +1468,10 @@ pub(crate) mod testing {
     }
 
     impl Layer for Brimming {
+        fn reuse(&self) -> Reuse {
+            Reuse::Fit
+        }
+
         fn recv(
             &mut self,
             cx: &mut dyn LayerCx,
@@ -1469,6 +1514,10 @@ pub(crate) mod testing {
     }
 
     impl Layer for Dying {
+        fn reuse(&self) -> Reuse {
+            Reuse::Fit
+        }
+
         fn recv(
             &mut self,
             cx: &mut dyn LayerCx,

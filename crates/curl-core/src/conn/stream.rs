@@ -215,6 +215,11 @@ impl Stream {
         self.layers.adjust_pollset(wanted)
     }
 
+    /// Whether its layers can serve another request.
+    pub(crate) fn reuse(&self) -> super::layer::Reuse {
+        self.layers.reuse()
+    }
+
     /// What its layers answer `q`, the topmost that does.
     pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         self.layers.query(q)

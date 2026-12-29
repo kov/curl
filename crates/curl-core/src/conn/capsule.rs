@@ -14,7 +14,7 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 use super::RecvFailed;
 use super::buf::RecvBuf;
 use super::io::{Events, Recv, Sent};
-use super::layer::{Below, Layer, LayerAnswer, LayerCx, LayerQuery, Parting};
+use super::layer::{Below, Layer, LayerAnswer, LayerCx, LayerQuery, Parting, Reuse};
 use super::part::Part;
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
@@ -273,6 +273,11 @@ impl CapsuleLayer {
 }
 
 impl Layer for CapsuleLayer {
+    /// One that failed is fit still, as C closes no connection for it.
+    fn reuse(&self) -> Reuse {
+        Reuse::Fit
+    }
+
     /// What came from below, as much as it holds room for, then the first
     /// capsule's datagram (`cf_capsule_recv`).
     fn recv(
@@ -548,6 +553,10 @@ mod tests {
     impl Part<Below<'_>> for Wire {}
 
     impl Layer for Wire {
+        fn reuse(&self) -> Reuse {
+            Reuse::Fit
+        }
+
         fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, buf: &mut [u8]) -> io::Result<Recv> {
             let mut s = self.0.lock().unwrap();
             let Some(mut chunk) = s.incoming.pop_front() else {

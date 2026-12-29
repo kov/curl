@@ -14,7 +14,7 @@ use curl_alloc::OutOfMemory;
 use super::buf::HeldBytes;
 use super::h2proxy::Answer;
 use super::io::{Events, Recv, Sent, Socket};
-use super::layer::{Alive, Below, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting};
+use super::layer::{Alive, Below, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting, Reuse};
 use super::quic::{Quic, QuicIo, RecvRoom, SocketIo, Via};
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
@@ -834,6 +834,12 @@ impl Part<Below<'_>> for H3Proxy {
 }
 
 impl Layer for H3Proxy {
+    /// A tunnel that failed is fit still, as C closes no connection for
+    /// it: whether its session lives says the rest.
+    fn reuse(&self) -> Reuse {
+        Reuse::Fit
+    }
+
     /// What the proxy sent is read and what the connection holds sent,
     /// its timer set again, while the transfer moves nothing; not once
     /// the connection is shutting down (`cf_ngtcp2_cmn_maintenance`).

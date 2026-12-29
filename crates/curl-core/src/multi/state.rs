@@ -664,7 +664,6 @@ impl TransferState {
             | LayerAnswer::TlsDeferred
             | LayerAnswer::Tunnel(_)
             | LayerAnswer::Failure(_)
-            | LayerAnswer::Spent
             | LayerAnswer::Maintained => {
                 unreachable!("an answer of another question")
             }

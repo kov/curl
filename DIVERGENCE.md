@@ -385,8 +385,8 @@ so: weaknesses kept because C has them.
   (`crates/curl-tool/tests/http.rs`).
 
 - **HTTP/3 early data a server refuses is said refused and sent again.** A server that has lost
-  the ticket's key, or refuses early data, says so in its TLS handshake. ngtcp2 is to be told by
-  its caller, whose crypto for OpenSSL, GnuTLS and wolfSSL does not tell it; C does not, asks
+  the ticket's key, or refuses early data, says so in its TLS handshake. The caller of ngtcp2 is
+  to tell it, as its crypto for OpenSSL, GnuTLS and wolfSSL does not; C does not, asks
   ngtcp2, and says the early data accepted (`CURLINFO_EARLYDATA_SENT_T` and `%{tls_earlydata}`
   positive). The request then goes only as ngtcp2 takes its packets for lost, and where the
   server offers less than the ticket remembers, as one run again with smaller windows does,
@@ -1606,7 +1606,7 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
   core's TLS layer keeps a digest of what the library holds (`TlsSession::holds`), over every
   TLS library, and refuses a send that starts with anything else, "re-send data differs from
   previously", before the library is asked; what it holds is kept for a retry made right. One
-  shorter than what it holds is refused by each library's session. wolfSSL and GnuTLS do not
+  shorter than what it holds is refused by each library's session. GnuTLS and wolfSSL do not
   say how much of a blocked send they hold: the whole of it counts over wolfSSL, as much as a
   record takes over GnuTLS. Measured 2026-11-24 with `curl_easy_send` on a connection whose
   peer had stopped reading: after the send that blocked, a retry of 16384 other bytes returned

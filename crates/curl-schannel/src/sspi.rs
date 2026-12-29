@@ -19,6 +19,7 @@ use windows_sys::Win32::Security::Authentication::Identity as id;
 use windows_sys::Win32::Security::Credentials::SecHandle;
 use windows_sys::Win32::Security::Cryptography::CERT_CONTEXT;
 
+use crate::algs::Algs;
 use crate::crypt::{CertContext, CertStore};
 use crate::versions::Protocols;
 
@@ -72,8 +73,8 @@ pub(crate) enum CredKind<'a> {
     /// `SCH_CREDENTIALS`, which can speak TLS 1.3: Windows Server 2022 and
     /// later, with no algorithm list.
     Modern,
-    /// `SCHANNEL_CRED`, with the algorithms `algs` if given.
-    Legacy { algs: Option<&'a [u32]> },
+    /// `SCHANNEL_CRED`, with the algorithms `algs`.
+    Legacy { algs: &'a Algs },
 }
 
 /// What a credential is made with.
@@ -144,6 +145,11 @@ impl Credentials {
                 }
             }
             CredKind::Legacy { algs } => {
+                // None given, by a count of 0, is Schannel's own default.
+                let algs = match algs {
+                    Algs::SystemDefault => None,
+                    Algs::Only(only) => Some(only.as_slice()),
+                };
                 let creds = id::SCHANNEL_CRED {
                     dwVersion: SCHANNEL_CRED_VERSION,
                     dwFlags: spec.flags,

@@ -77,3 +77,11 @@ platform: windows
         // renegotiation's token.
         match Ok::<bool, io::Error>(true) {
             Ok(true) => {}
+
+=== an empty cipher list leaves Schannel its default algorithms
+file: crates/curl-schannel/src/algs.rs
+witness: curl-schannel algs::tests::a_list_that_asks_for_nothing_is_refused
+--- old
+            (true, false) => return Ok(None),
+--- new
+            (true, false) => Algs::SystemDefault,

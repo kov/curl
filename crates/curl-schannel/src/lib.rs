@@ -15,7 +15,8 @@
 )]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
 
-#[cfg(windows)]
+// Windows' alone, but tested everywhere.
+#[cfg(any(windows, test))]
 mod algs;
 #[cfg(windows)]
 mod client;

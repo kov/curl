@@ -25,6 +25,7 @@ use curl_core::tls::{
 use curl_core::tls::{Checked, PeerName, Residuals, ShakeWait, Shaken, VerifiedBy};
 use curl_os::error::ErrorText;
 
+use crate::algs::{Algs, Asked};
 use crate::client;
 use crate::close::{Flushed, Pending, Record};
 use crate::plain::Plain;
@@ -257,33 +258,6 @@ fn tls13_built_in() -> bool {
     (major, minor, build) >= (10, 0, 20348)
 }
 
-/// The algorithms of a cipher list (`set_ssl_ciphers`): each a number
-/// or a `CALG_` name, `USE_STRONG_CRYPTO` setting that flag; `None` for
-/// one it does not know.
-fn algorithms(list: &[u8], flags: &mut u32) -> Option<Vec<u32>> {
-    let mut algs = Vec::new();
-    let mut rest = Some(list);
-    while let Some(cur) = rest.filter(|c| !c.is_empty() && c[0] != 0) {
-        if algs.len() >= crate::algs::MOST {
-            break;
-        }
-        let alg = crate::algs::number(cur)
-            .filter(|&n| n != 0)
-            .or_else(|| crate::algs::named(cur));
-        match alg {
-            Some(alg) => algs.try_push(alg).ok()?,
-            None if cur.starts_with(b"USE_STRONG_CRYPTO")
-                || cur.starts_with(b"SCH_USE_STRONG_CRYPTO") =>
-            {
-                *flags |= cred::USE_STRONG_CRYPTO;
-            }
-            None => return None,
-        }
-        rest = cur.iter().position(|&b| b == b':').map(|at| &cur[at + 1..]);
-    }
-    Some(algs)
-}
-
 impl Session {
     fn say_debug(io: &mut TlsCx<'_>, line: std::fmt::Arguments<'_>) {
         io.debug_info(line);
@@ -374,20 +348,28 @@ impl Session {
                             "schannel: WARNING: This version of Schannel negotiates a less-secure TLS version than TLS 1.3 because the user set an algorithm cipher list."
                         ));
                     }
-                    algs = match algorithms(list, &mut flags) {
-                        Some(a) => a,
-                        None => {
+                    algs = match Asked::of_list(list) {
+                        Ok(Some(asked)) => {
+                            if asked.strong {
+                                flags |= cred::USE_STRONG_CRYPTO;
+                            }
+                            asked.algs
+                        }
+                        Err(OutOfMemory) => return Err(ErrorKind::OutOfMemory),
+                        Ok(None) => {
                             return Err(io.fail(
                                 ErrorKind::SslCipher,
                                 format_args!("schannel: Failed setting algorithm cipher list"),
                             ));
                         }
                     };
-                    CredKind::Legacy { algs: Some(&algs) }
+                    CredKind::Legacy { algs: &algs }
                 }
                 None => {
                     flags |= cred::USE_STRONG_CRYPTO;
-                    CredKind::Legacy { algs: None }
+                    CredKind::Legacy {
+                        algs: &Algs::SystemDefault,
+                    }
                 }
             }
         };

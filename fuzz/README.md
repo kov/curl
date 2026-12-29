@@ -43,6 +43,25 @@ runs one input, and prints its transfers' traces with `CURL_FUZZ_TRACE` set.
 An input is three bytes of choices, each counted from `0`, and then the replies, `%%` on a line
 of its own between one and the next.
 
+## curl's own fuzzer
+
+curl-fuzzer (`https://github.com/curl/curl-fuzzer`) drives the public C interface, so its targets
+run against this library too, and over the C libcurl beside it for the oracle. It reaches what the
+scenarios here do not: the option setters, the URL API, the shim. Its build makes the C libcurl and
+its libraries; then:
+
+1. **The library**, instrumented as `cargo fuzz` instruments and linked with the fuzzer's own
+   OpenSSL, nghttp2 and the rest (`PKG_CONFIG_PATH`, `OPENSSL_DIR`):
+   `cargo +nightly rustc --release --target x86_64-unknown-linux-gnu -p curl-sys-abi
+   --no-default-features --features openssl,libssh2,threaded-resolver,debug-hooks
+   --crate-type staticlib`, with `-Zsanitizer=address`, `-Cpasses=sancov-module` and
+   `-Cdebug-assertions` in `RUSTFLAGS`, and `lto` off.
+2. **The targets**, each linked by its own link command (`ninja -t commands TARGET`) with that
+   `libcurl.a` in place of C's, and `-fsanitize=fuzzer` in place of its standalone engine. While
+   it takes an OpenSSL without engines, the `ENGINE_*` functions need stubs (`BACKLOG.md`).
+3. **The run, with no network**, under `bwrap --unshare-net` with an empty `/run`: a host name the
+   fuzzer changed is otherwise looked up in the real DNS, which is slow and sends its names out.
+
 ## A finding
 
 1. Shrink it: `cargo +nightly fuzz tmin TARGET FILE`.

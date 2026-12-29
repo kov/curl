@@ -260,11 +260,18 @@ impl Decoder {
     /// Ready for the next frame, the message under way kept
     /// (`ws_dec_next_frame`).
     fn next_frame(&mut self) {
+        // Each field named: one added is kept or started anew by choice.
         *self = Decoder {
+            state: DecState::Init,
+            head: [0; 10],
+            head_len: 0,
+            head_total: 0,
+            frame: None,
+            offset: 0,
+            len: 0,
             ongoing: self.ongoing,
             // The server's CLOSE stays seen, whatever it sends after it.
             seen_close: self.seen_close,
-            ..Decoder::new()
         };
     }
 

@@ -487,6 +487,7 @@ Sweep the tree for the patterns above, without waiting for a report:
 - `assert!`, `expect`, `unreachable!` and indexing in modules that peer input reaches;
 - flags set by `mark_*` at one site and read at another;
 - two fields or containers that hold one fact;
+- a value started anew with `..`, and what the fields it does not name forget;
 - `Copy` types holding pointers, and pointers handed out through the ABI into storage that can
   move or be freed while the application holds them;
 - narrowing with `try_from().expect` and unchecked subtraction of counts;

@@ -140,19 +140,20 @@ witness: curl-gnutls tests::a_certificate_out_of_its_dates_fails_a_verified_peer
 file: crates/curl-gnutls/src/verify.rs
 witness: curl-gnutls tests::the_stapled_status_is_asked_for_and_checked_under_verifystatus
 --- old
-    if o.verify_status {
-        stapled(session, &cert, io)?;
+        stapled(session, &cert, io)?
+    } else {
 --- new
-    if o.verify_status && now == i64::MIN {
-        stapled(session, &cert, io)?;
+        StatusProof::of(io, 0, 0).expect("equal")
+    } else {
 
 === a stapled status that is neither good nor revoked passes
 file: crates/curl-gnutls/src/verify.rs
 witness: curl-gnutls tests::the_stapled_status_is_asked_for_and_checked_under_verifystatus
 --- old
-        Stapled::Status(s) if s == sys::GNUTLS_OCSP_CERT_GOOD as u32 => return Ok(()),
+        && let Some(proof) = StatusProof::of(io, s, sys::GNUTLS_OCSP_CERT_GOOD as u32)
 --- new
-        Stapled::Status(s) if s != sys::GNUTLS_OCSP_CERT_REVOKED as u32 => return Ok(()),
+        && let Some(proof) =
+            StatusProof::of(io, s != sys::GNUTLS_OCSP_CERT_REVOKED as u32, true)
 
 === the issuer named is never checked against the peer's certificate
 file: crates/curl-gnutls/src/verify.rs

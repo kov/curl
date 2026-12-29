@@ -17,7 +17,9 @@ use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Farewell, Goodbye, On, RecvFailed, SendFailed, SharedKeyLog, Text,
     TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent, TlsSession, TlsWait,
 };
-use curl_core::tls::{Checked, PeerName, Residual, Residuals, Shaken, TlsCx, VerifiedBy};
+use curl_core::tls::{
+    Checked, PeerEvidence, PeerName, Residual, Residuals, Shaken, StatusProof, TlsCx, VerifiedBy,
+};
 
 use crate::files::{self, Read};
 use crate::library::{Call, Conn, Errno, Plain, Rustls, TLS1_2, TLS1_3};
@@ -989,7 +991,9 @@ fn checked<C: Conn>(conn: Option<&C>, io: &mut TlsCx<'_>) -> Result<Checked, Err
     };
     // The verifier set where the peer is to be verified fails the
     // handshake of one it does not verify.
-    Checked::new(io, VerifiedBy::Library, pin, name, residuals)
+    let peer = PeerEvidence::leaf(io, conn.and_then(|c| c.peer_cert(0)));
+    let status = StatusProof::not_asked(io);
+    Checked::new(io, VerifiedBy::Library, peer, status, pin, name, residuals)
 }
 
 impl<G: Rustls> TlsSession for Session<G> {

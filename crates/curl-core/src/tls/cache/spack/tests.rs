@@ -41,7 +41,7 @@ fn fields_read_in_any_order_and_pack_in_c_s() {
     assert_eq!(s.valid_until(), 0x6553_f100);
     assert_eq!(s.chosen(), Some(Chosen::H2));
     assert_eq!(s.earlydata_max, 65536);
-    assert!(s.sectrust);
+    assert!(s.sectrust());
     assert_eq!(s.quic_params, b"tp");
     assert_eq!(pack(&s).unwrap(), WHOLE);
     let shuffled = [

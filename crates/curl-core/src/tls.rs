@@ -35,7 +35,10 @@ pub use crate::conn::layer::Handshake;
 pub(crate) use cache::SessionCache;
 pub(crate) use cache::unpack as unpack_session;
 pub use cache::{Expiry, PeerUntil, SessionExport, SessionFor, SessionPeer, TLS1_3, TlsTicket};
-pub use checked::{Checked, LibraryAnswer, NamedBy, PeerName, Residual, Residuals, VerifiedBy};
+pub use checked::{
+    Checked, LibraryAnswer, NamedBy, PeerEvidence, PeerName, Residual, Residuals, StatusBy,
+    StatusProof, VerifiedBy,
+};
 pub use keylog::{KeyLog, SharedKeyLog};
 pub use store::StoreCache;
 
@@ -1317,6 +1320,8 @@ pub(crate) struct OwnSessions {
     /// own in the handshake, and until when its peer is trusted: kept once
     /// the check is made, and never if it is not.
     held: Option<(TlsTicket, PeerUntil)>,
+    /// What vouches for the peer of the ticket given out last to resume.
+    offered: Option<cache::TicketProof>,
 }
 
 impl OwnSessions {
@@ -1561,11 +1566,27 @@ impl TlsCx<'_> {
     /// connection's, to resume before any of the cache's
     /// (`Curl_ssl_get_cf_session`): given once. It vouches for the peer as
     /// that connection does, which looked it up in any revocation list
-    /// named, and some servers take a data connection only with it.
+    /// named, and some servers take a data connection only with it. None
+    /// where that connection's check did not cover what this one's asks.
     pub fn take_given_session(&mut self) -> Option<TlsTicket> {
         let given = self.own.given.take()?;
         let now = self.cx.unix_time();
-        (!given.peer_until().past(now)).then_some(given)
+        self.offer((!given.peer_until().past(now)).then_some(given))
+    }
+
+    /// `ticket`, to be resumed, if the check it came from covers what the
+    /// connection's identity asks: one that does not is dropped, for a
+    /// full handshake.
+    fn offer(&mut self, ticket: Option<TlsTicket>) -> Option<TlsTicket> {
+        let ticket = ticket.filter(|t| t.proof().covers(self.peer.identity()));
+        self.own.offered = ticket.as_ref().map(TlsTicket::proof);
+        ticket
+    }
+
+    /// What vouches for the peer of the ticket given out last, which is
+    /// the one a handshake that resumed did.
+    fn offered(&self) -> cache::TicketProof {
+        self.own.offered.unwrap_or(cache::TicketProof::None)
     }
 
     /// A session to resume, taken from the transfer's cache
@@ -1573,7 +1594,8 @@ impl TlsCx<'_> {
     /// to be checked, as a resumed session's peer staples none
     /// (`ossl_init_session_and_alpns`, `gtls_client_init`), nor where a
     /// revocation list is named, which a resumed handshake does not look
-    /// the peer up in.
+    /// the peer up in, nor of a session whose own check did not cover what
+    /// this one's asks.
     pub fn take_session(&mut self) -> Option<TlsTicket> {
         let options = &self.peer.identity().options;
         if options.verify_status || options.crl_file.is_some() {
@@ -1585,7 +1607,7 @@ impl TlsCx<'_> {
         self.cx.with_tls_sessions(&mut |cache, cx| {
             taken = cache.take(peer, now, &mut |line| cx.say_line(Component::Ssls, line));
         });
-        taken
+        self.offer(taken)
     }
 
     /// Keep `ticket`, which the connection's peer gave, in the transfer's
@@ -2062,7 +2084,7 @@ impl TlsIo<'_> {
 
     /// `testing`, the connection given `given` to resume before any of
     /// the cache's, as FTP's data connection is given its control
-    /// connection's.
+    /// connection's, whose peer was checked for all there is.
     pub fn testing_given<R>(
         identity: &TryArc<TlsIdentity>,
         host: &[u8],
@@ -2076,7 +2098,7 @@ impl TlsIo<'_> {
             .expect("memory for a test");
         let mut early = Vec::new();
         let mut own = OwnSessions {
-            given,
+            given: given.map(TlsTicket::testing_checked),
             ..std::mem::take(&mut kept.own)
         };
         let below = Below::bare(socket, None);

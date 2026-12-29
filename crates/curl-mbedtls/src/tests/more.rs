@@ -310,7 +310,11 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
     let kept_until = |scripts: Vec<Act>, given: bool| {
         let lib = Fake::new(World {
             version: sys::MBEDTLS_SSL_VERSION_TLS1_2,
-            chain: vec![b"no certificate"],
+            chain: vec![if scripts.is_empty() {
+                crate::fake::LEAF
+            } else {
+                b"no certificate"
+            }],
             scripts: vec![("handshake", scripts)],
             ..World::default()
         });
@@ -329,8 +333,52 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
         assert_eq!(r, Ok(Handshake::Done));
         TlsIo::testing(&id, HOST, &mut kept, &wire, |io| io.take_session()).map(|t| t.valid_until())
     };
-    assert_eq!(kept_until(vec![], false), Some(86400), "none seen");
+    assert_eq!(kept_until(vec![], false), Some(86400), "a good one seen");
     assert_eq!(kept_until(vec![], true), Some(60), "resumed");
     let seen = || vec![Act::Verify(0, 0), Act::Return(0)];
     assert_eq!(kept_until(seen(), false), None, "one that does not read");
+}
+
+/// The application may put a verify callback of its own in the place of
+/// ours (`CURLOPT_SSL_CTX_FUNCTION`): the peer's certificate is then the
+/// one the library kept, and the peer verified as the library says.
+#[test]
+fn a_peer_the_application_s_own_callback_saw_has_shown_its_certificate() {
+    let lib = Fake::new(World {
+        unseen: true,
+        ..World::default()
+    });
+    let id = plain();
+    let (mut kept, wire) = (Kept::new(), Wire::default());
+    let mut s = session(lib, &id, Alpn::None);
+    let r = TlsIo::testing(&id, HOST, &mut kept, &wire, |io| {
+        s.handshake(io).map(|shaken| shaken.as_handshake())
+    });
+    assert_eq!(r, Ok(Handshake::Done));
+}
+
+/// A peer whose certificate no callback saw is taken only where a session
+/// was offered to resume, which is what a handshake that shows none did.
+#[test]
+fn a_peer_whose_certificate_is_not_seen_resumed_a_session() {
+    let ends = |given: bool, resume: Resume| {
+        let lib = Fake::new(World {
+            unseen: true,
+            peer: None,
+            resume,
+            ..World::default()
+        });
+        let id = plain();
+        let (mut kept, wire) = (Kept::new(), Wire::default());
+        let given =
+            given.then(|| TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, Expiry::NotSaid));
+        let mut s = session(lib, &id, Alpn::None);
+        TlsIo::testing_given(&id, HOST, &mut kept, &wire, given, |io| {
+            s.handshake(io).map(|shaken| shaken.as_handshake())
+        })
+    };
+    assert_eq!(ends(true, Resume::Done), Ok(Handshake::Done));
+    let failed = Err(ErrorKind::PeerFailedVerification);
+    assert_eq!(ends(false, Resume::Done), failed, "none offered");
+    assert_eq!(ends(true, Resume::Set(-1)), failed, "one not taken");
 }

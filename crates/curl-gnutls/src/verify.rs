@@ -12,7 +12,8 @@ use curl_core::error::ErrorKind;
 use curl_core::report::CertInfo;
 use curl_core::tls::pin::{self, Pin, PinAsk, Pinned};
 use curl_core::tls::{
-    Checked, LibraryAnswer, PeerName, Residuals, TlsCx, TlsIdentity, VerifiedBy, x509,
+    Checked, LibraryAnswer, PeerEvidence, PeerName, Residuals, StatusProof, TlsCx, TlsIdentity,
+    VerifiedBy, x509,
 };
 
 use crate::library::{Cert as _, Format, Gnutls, Session, Stapled, as_c, c_string, strerror};
@@ -104,13 +105,14 @@ pub(crate) fn verify_server<G: Gnutls>(
         ));
     }
     dates(&cert, identity, now, io)?;
-    if o.verify_status {
-        stapled(session, &cert, io)?;
+    let status = if o.verify_status {
+        stapled(session, &cert, io)?
     } else {
         io.info(format_args!(
             "  SSL certificate status verification SKIPPED"
         ));
-    }
+        StatusProof::not_asked(io)
+    };
     if let Some(issuer) = o.issuer_cert.as_deref() {
         check_issuer(lib, &cert, issuer, io)?;
     }
@@ -146,7 +148,9 @@ pub(crate) fn verify_server<G: Gnutls>(
             }
         },
     };
-    let checked = Checked::new(io, verified, pin, name, Residuals::NONE)?;
+    // GnuTLS shows a resumed session's chain too, checked here again.
+    let peer = PeerEvidence::leaf(io, leaf);
+    let checked = Checked::new(io, verified, peer, status, pin, name, Residuals::NONE)?;
     describe(lib, &cert, io);
     Ok(checked)
 }
@@ -278,9 +282,14 @@ fn stapled<S: crate::library::Session>(
     session: &S,
     cert: &S::Cert,
     io: &mut TlsCx<'_>,
-) -> Result<(), ErrorKind> {
-    let why = match session.stapled_status(cert) {
-        Stapled::Status(s) if s == sys::GNUTLS_OCSP_CERT_GOOD as u32 => return Ok(()),
+) -> Result<StatusProof, ErrorKind> {
+    let came = session.stapled_status(cert);
+    if let Stapled::Status(s) = came
+        && let Some(proof) = StatusProof::of(io, s, sys::GNUTLS_OCSP_CERT_GOOD as u32)
+    {
+        return Ok(proof);
+    }
+    let why = match came {
         Stapled::Status(s) if s == sys::GNUTLS_OCSP_CERT_REVOKED as u32 => {
             "peer certificate is revoked"
         }

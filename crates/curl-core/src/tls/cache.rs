@@ -115,6 +115,56 @@ impl PeerUntil {
     }
 }
 
+/// What vouches for the peer of a session resumed, which may show no
+/// certificate and is not verified again: the check the session came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TicketProof {
+    /// Nothing: a session as its library made it, its peer not checked.
+    None,
+    /// Its connection's check ([`Checked`]).
+    Checked {
+        /// Who verified the peer, if anyone.
+        by: VerifiedBy,
+        /// It was asked for the peer's name, and is as good as its backend
+        /// makes one of it.
+        host: bool,
+        /// It found the peer's certificate status good.
+        status: bool,
+    },
+    /// The application imported it, and is taken at its word: its peer was
+    /// verified, by SecTrust or by the library.
+    Imported { sectrust: bool },
+}
+
+impl TicketProof {
+    /// A session it is of can be resumed by a connection made with
+    /// `identity`: it was checked for all that asks for.
+    pub(crate) fn covers(self, identity: &TlsIdentity) -> bool {
+        let (peer, name) = match self {
+            TicketProof::None => (false, false),
+            TicketProof::Checked { by, host, .. } => (by != VerifiedBy::Nobody, host),
+            TicketProof::Imported { .. } => (true, true),
+        };
+        (peer || !identity.verify_peer)
+            && (name || !identity.verify_host)
+            && (self.status() || !identity.options.verify_status)
+    }
+
+    /// The peer's certificate status was found good.
+    pub(crate) fn status(self) -> bool {
+        matches!(self, TicketProof::Checked { status: true, .. })
+    }
+
+    /// The peer was verified by Apple's SecTrust.
+    fn sectrust(self) -> bool {
+        match self {
+            TicketProof::None => false,
+            TicketProof::Checked { by, .. } => by == VerifiedBy::SecTrust,
+            TicketProof::Imported { sectrust } => sectrust,
+        }
+    }
+}
+
 /// What a session a peer gave can be resumed with: the library's own
 /// form of it, and what the cache knows of it (C's `Curl_ssl_session`).
 pub struct TlsTicket {
@@ -134,9 +184,8 @@ pub struct TlsTicket {
     pub quic_params: Vec<u8>,
     /// When it is no longer good.
     expiry: Expiry,
-    /// Its peer was verified by Apple's SecTrust (`sectrust_verified`):
-    /// a peer that resumes it is trusted as SecTrust trusted it.
-    sectrust: bool,
+    /// What vouches for its peer.
+    proof: TicketProof,
     /// Until when its peer is trusted on that word.
     peer_until: PeerUntil,
 }
@@ -176,7 +225,7 @@ impl TlsTicket {
             earlydata_max,
             quic_params: Vec::new(),
             expiry,
-            sectrust: false,
+            proof: TicketProof::None,
             peer_until: PeerUntil::UNSEEN,
         }
     }
@@ -190,15 +239,24 @@ impl TlsTicket {
         }
     }
 
-    /// The same, its peer verified by Apple's SecTrust or not.
+    /// The same, imported, its peer verified by Apple's SecTrust or not.
     #[cfg(test)]
     pub(crate) fn with_sectrust(self, sectrust: bool) -> TlsTicket {
-        TlsTicket { sectrust, ..self }
+        TlsTicket {
+            proof: TicketProof::Imported { sectrust },
+            ..self
+        }
     }
 
-    /// Its peer was verified by Apple's SecTrust (`sectrust_verified`).
+    /// Its peer was verified by Apple's SecTrust (`sectrust_verified`): a
+    /// peer that resumes it is trusted as SecTrust trusted it.
     pub fn sectrust(&self) -> bool {
-        self.sectrust
+        self.proof.sectrust()
+    }
+
+    /// What vouches for its peer.
+    pub(crate) fn proof(&self) -> TicketProof {
+        self.proof
     }
 
     /// The same, its peer trusted until `peer_until`.
@@ -207,11 +265,24 @@ impl TlsTicket {
         TlsTicket { peer_until, ..self }
     }
 
+    /// The same, its peer checked for all there is.
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) fn testing_checked(self) -> TlsTicket {
+        TlsTicket {
+            proof: TicketProof::Checked {
+                by: VerifiedBy::Library,
+                host: true,
+                status: true,
+            },
+            ..self
+        }
+    }
+
     /// The same, given by a peer the connection it came on `checked`: its
     /// peer trusted until `peer_until` on the word of who verified it.
     pub(crate) fn vouched(self, checked: &Checked, peer_until: PeerUntil) -> TlsTicket {
         TlsTicket {
-            sectrust: checked.verified() == VerifiedBy::SecTrust,
+            proof: checked.proof(),
             peer_until: match checked.verified() {
                 VerifiedBy::Library | VerifiedBy::SecTrust => peer_until,
                 VerifiedBy::Nobody => PeerUntil::UNVERIFIED,
@@ -263,7 +334,7 @@ impl TlsTicket {
             earlydata_max: self.earlydata_max,
             quic_params,
             expiry: self.expiry,
-            sectrust: self.sectrust,
+            proof: self.proof,
             peer_until: self.peer_until,
         })
     }

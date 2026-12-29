@@ -22,7 +22,8 @@ use curl_core::tls::{
     TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use curl_core::tls::{
-    Checked, LibraryAnswer, PeerName, Residuals, ShakeWait, Shaken, Shook, VerifiedBy,
+    Checked, LibraryAnswer, PeerEvidence, PeerName, Residuals, ShakeWait, Shaken, Shook,
+    StatusProof, VerifiedBy,
 };
 
 use crate::library::{
@@ -1103,7 +1104,10 @@ impl<W: Wolfssl> Session<W> {
             ),
             Named::Unknown => (PeerName::not_asked(io), Residuals::NONE, VerifiedBy::Nobody),
         };
-        Checked::new(io, verified, pin, name, residuals)
+        // wolfSSL shows a resumed session's peer's certificate too.
+        let peer = PeerEvidence::leaf(io, ssl.has_peer_cert().then_some(&()));
+        let status = StatusProof::not_asked(io);
+        Checked::new(io, verified, peer, status, pin, name, residuals)
     }
 
     /// What the peer chose of the ALPN offer, if one was made

@@ -31,6 +31,12 @@ pub(crate) enum Act {
     Return(Rc),
 }
 
+/// The least a certificate is read from: empty names, no key, good until
+/// the end of 2049.
+pub(crate) const LEAF: &[u8] = b"\x30\x37\x30\x30\x02\x01\x01\x30\x00\x30\x00\x30\x1e\
+    \x17\x0d260101000000Z\x17\x0d491231235959Z\
+    \x30\x00\x30\x05\x30\x00\x03\x01\x00\x30\x00\x03\x01\x00";
+
 /// What the fake library holds, and what it was asked.
 #[derive(Debug)]
 pub(crate) struct World {
@@ -56,6 +62,10 @@ pub(crate) struct World {
     pub(crate) resume: Resume,
     pub(crate) saved: Saved,
     pub(crate) pending: bool,
+    /// No callback of ours sees the peer's chain in a handshake that does
+    /// not resume: the application put its own there, or, with no `peer`
+    /// either, the peer showed none, which the library never lets by.
+    pub(crate) unseen: bool,
     /// What the session's pulls read, in order.
     pub(crate) pulled: Vec<u8>,
     /// What the configuration was given: the suites, the ALPN names.
@@ -76,11 +86,12 @@ impl Default for World {
             alpn: None,
             peer: Some(b"leaf-der"),
             public_key: Ok(b"spki"),
-            chain: vec![b"leaf-der", b"ca-der"],
+            chain: vec![LEAF, b"ca-der"],
             info: Some(b"cert. version     : 3\n"),
             resume: Resume::Done,
             saved: Saved::Data(b"saved".to_vec()),
             pending: false,
+            unseen: false,
             pulled: Vec::new(),
             suites: Vec::new(),
         }
@@ -239,46 +250,54 @@ impl FakeConn {
     ) -> Rc {
         let acts = self.w().script(name).unwrap_or(default);
         for act in acts {
-            match act {
-                Act::Push(bytes) => match call.send(bytes) {
-                    Moved::Bytes(_) => {}
-                    Moved::Again => return sys::MBEDTLS_ERR_SSL_WANT_WRITE,
-                    Moved::Failed => return -1,
-                },
-                Act::Pull(n) => {
-                    let mut room = vec![0u8; n];
-                    match call.recv(&mut room) {
-                        // `MBEDTLS_ERR_SSL_CONN_EOF`.
-                        Moved::Bytes(k) if k.is_empty() => return -0x7280,
-                        Moved::Bytes(k) => {
-                            let k = k.len();
-                            self.w().pulled.extend_from_slice(&room[..k]);
-                        }
-                        Moved::Again => return sys::MBEDTLS_ERR_SSL_WANT_READ,
-                        Moved::Failed => return -1,
-                    }
-                }
-                Act::Deliver(bytes) => {
-                    let buf = buf.as_deref_mut().expect("a read");
-                    buf[..bytes.len()].copy_from_slice(bytes);
-                    return Rc::try_from(bytes.len()).unwrap();
-                }
-                Act::Verify(depth, mut flags) => {
-                    let chain = {
-                        let w = self.w();
-                        let from = usize::try_from(depth).unwrap();
-                        FakeChain {
-                            ders: w.chain[from..].to_vec(),
-                            info: w.info,
-                        }
-                    };
-                    call.verify(depth, &chain, &mut flags);
-                    self.w().flags_left.push(flags);
-                }
-                Act::Return(rc) => return rc,
+            if let Some(rc) = self.act(call, buf.as_deref_mut(), act) {
+                return rc;
             }
         }
         0
+    }
+
+    /// Do `act` inside `call`: the call's answer, if it ends it.
+    fn act(&mut self, call: &mut Call<'_, '_>, buf: Option<&mut [u8]>, act: Act) -> Option<Rc> {
+        match act {
+            Act::Push(bytes) => match call.send(bytes) {
+                Moved::Bytes(_) => {}
+                Moved::Again => return Some(sys::MBEDTLS_ERR_SSL_WANT_WRITE),
+                Moved::Failed => return Some(-1),
+            },
+            Act::Pull(n) => {
+                let mut room = vec![0u8; n];
+                match call.recv(&mut room) {
+                    // `MBEDTLS_ERR_SSL_CONN_EOF`.
+                    Moved::Bytes(k) if k.is_empty() => return Some(-0x7280),
+                    Moved::Bytes(k) => {
+                        let k = k.len();
+                        self.w().pulled.extend_from_slice(&room[..k]);
+                    }
+                    Moved::Again => return Some(sys::MBEDTLS_ERR_SSL_WANT_READ),
+                    Moved::Failed => return Some(-1),
+                }
+            }
+            Act::Deliver(bytes) => {
+                let buf = buf.expect("a read");
+                buf[..bytes.len()].copy_from_slice(bytes);
+                return Some(Rc::try_from(bytes.len()).unwrap());
+            }
+            Act::Verify(depth, mut flags) => {
+                let chain = {
+                    let w = self.w();
+                    let from = usize::try_from(depth).unwrap();
+                    FakeChain {
+                        ders: w.chain[from..].to_vec(),
+                        info: w.info,
+                    }
+                };
+                call.verify(depth, &chain, &mut flags);
+                self.w().flags_left.push(flags);
+            }
+            Act::Return(rc) => return Some(rc),
+        }
+        None
     }
 }
 
@@ -417,7 +436,21 @@ impl library::Conn for FakeConn {
 
     fn handshake(&mut self, call: &mut Call<'_, '_>) -> Rc {
         self.note("handshake");
-        self.run("handshake", call, None, vec![Act::Return(0)])
+        let before = self.w().flags_left.len();
+        let rc = self.run("handshake", call, None, vec![Act::Return(0)]);
+        // As the library does, set to verify every peer: a handshake that
+        // did not resume had the callback see the chain.
+        let (seen, resumed) = {
+            let w = self.w();
+            let set_up = w.calls.iter().rposition(|c| c == "setup").unwrap_or(0);
+            let offered = w.calls[set_up..].iter().any(|c| c.starts_with("resume("));
+            let taken = matches!(w.resume, Resume::Done);
+            (w.flags_left.len() > before || w.unseen, offered && taken)
+        };
+        if rc == 0 && !seen && !resumed {
+            return self.act(call, None, Act::Verify(0, 0)).unwrap_or(0);
+        }
+        rc
     }
 
     fn read(&mut self, call: &mut Call<'_, '_>, buf: &mut [u8]) -> Rc {

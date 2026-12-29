@@ -3621,7 +3621,8 @@ impl TlsIo<'_> {                                   // what a library's BIO and c
     pub fn peer_alive(&mut self) -> bool;          // is_alive of the layers below
     pub fn unix_time(&self) -> i64;                // time(NULL), a ticket's lifetime's start
     pub fn caches_sessions(&self) -> bool;         // Curl_ssl_scache_use
-    pub fn take_session(&mut self) -> Option<TlsTicket>;   // Curl_ssl_scache_take
+    pub fn take_session(&mut self) -> Option<TlsTicket>;   // Curl_ssl_scache_take: only one
+                                                   // whose check covers this one's
     pub fn keep_session(&mut self, t: TlsTicket, until: PeerUntil); // Curl_ssl_scache_put, once
                                                    // the peer is Checked, held until then; no
                                                    // later than the peer's certificates are good
@@ -3632,7 +3633,7 @@ impl TlsIo<'_> {                                   // what a library's BIO and c
                                                    // Curl_ssl_scache_add_obj
 }
 pub struct TlsTicket { pub data: Vec<u8>, pub version: u16, pub alpn: Option<Chosen>,
-                       pub earlydata_max: usize, /* valid_until, peer_until */ }
+                       pub earlydata_max: usize, /* valid_until, peer_until, proof */ }
 pub struct TlsPeer<'a> { pub name: &'a [u8], pub port: u16, pub kind: TlsPeerKind,
                          pub early_data: bool, pub ech_configs: Option<&'a [u8]> }
 pub struct TlsIdentity { pub verify_peer: bool, pub verify_host: bool, pub options: TlsOptions,
@@ -3887,7 +3888,22 @@ Rustls, SSPI, wolfSSL for a name with the chain verified), and which the peer-na
 (`inventory/measure/peername.py`) is the control of; or by `PeerName::not_asked`.
 `Checked::new` fails closed (`internal: the peer's name was not checked`) on a name not asked
 for where the host is to be checked, unless the residuals say the backend checks the name only
-with the chain. A token made for another session's identity fails closed too. A backend says
+with the chain. Two more tokens say what the handshake had of the peer. A `PeerEvidence` is its
+certificate, as the library gives it (`leaf`; mbedTLS's as its verify callback saw it, or as
+the library kept it where the application put its own callback there), or the
+word that the session offered was resumed (`resumed`: OpenSSL, and mbedTLS where no certificate
+was seen); with neither, the check fails where the peer or its name is to be verified. A
+`StatusProof` is the stapled status found good, made only from the library's one value for good
+(`of`) or from SecTrust's trust where it was told to require a positive answer and the peer
+stapled a response (`by_sectrust`; SecTrust asks the issuer in place of a response it cannot
+use); not asked for, it fails the check under `CURLOPT_SSL_VERIFYSTATUS`, but for a peer not
+verified that shows no certificate, as in C.
+A session resumed is as good as the check it came from: a `TlsTicket` carries that check's
+`TicketProof` (who verified the peer, whether its name was asked for, whether its status was
+found good), set as the check has it kept, and a ticket whose proof does not cover what the
+connection asks for is not given out (`take_session`, `take_given_session`), so the handshake
+is a full one. A session the application imports is taken at its word.
+A token made for another session's identity fails closed too. A backend says
 its check is weaker in the `Residuals` it gives `Checked::new`, which keeps none:
 `host_check_follows_chain` where the library matches the name only with the chain and the
 chain is not verified (Rustls; wolfSSL where a handshake that found no signer for the chain is

@@ -666,12 +666,9 @@ witness: curl-core tls::checked::tests::a_token_of_another_session_fails_closed
 file: crates/curl-core/src/tls/checked.rs
 witness: curl-core tls::checked::tests::a_name_not_checked_fails_closed_where_it_is_asked
 --- old
-        } else if name.by == NamedBy::NotAsked
-            && identity.verify_host
+        } else if name.by == NamedBy::NotAsked && host_asked {
 --- new
-        } else if name.by == NamedBy::NotAsked
-            && identity.verify_host
-            && identity.verify_peer
+        } else if name.by == NamedBy::NotAsked && host_asked && identity.verify_peer {
 
 === a library's answer other than its answer for a match is taken for one
 file: crates/curl-core/src/tls/checked.rs
@@ -1297,3 +1294,52 @@ witness: curl-core tls::cache::tests::settings_told_apart_never_share_a_session
         text(out, "Pinned", pinned);
 --- new
         text(out, "Pinned", &pinned[..1.min(pinned.len()) - 1]);
+
+=== a peer that showed no certificate passes where only the host is to be verified
+file: crates/curl-core/src/tls/checked.rs
+witness: curl-core tls::checked::tests::a_peer_that_showed_no_certificate_fails_closed_where_it_is_asked
+--- old
+        } else if peer.seen == Seen::Nothing && (identity.verify_peer || host_asked) {
+--- new
+        } else if peer.seen == Seen::Nothing && identity.verify_peer {
+
+=== a library says it resumed a session it was not given, and its peer passes
+file: crates/curl-core/src/tls/checked.rs
+witness: curl-core tls::checked::tests::a_session_resumed_is_checked_as_its_ticket_was
+--- old
+            && !proof.covers(&identity)
+--- new
+            && !proof.covers(&identity)
+            && proof != TicketProof::None
+
+=== a status asked for and not looked at passes where the peer is not verified
+file: crates/curl-core/src/tls/checked.rs
+witness: curl-core tls::checked::tests::a_status_not_found_good_fails_closed_where_it_is_asked
+--- old
+        } else if identity.options.verify_status && !status_good && peer.seen != Seen::Nothing {
+--- new
+        } else if identity.options.verify_status && !status_good && identity.verify_peer && peer.seen != Seen::Nothing {
+
+=== SecTrust's trust is proof of a status though the peer stapled none
+file: crates/curl-core/src/tls/checked.rs
+witness: curl-core tls::checked::tests::a_status_not_found_good_fails_closed_where_it_is_asked
+--- old
+        (required && !staple.is_empty()).then(
+--- new
+        (required || !staple.is_empty()).then(
+
+=== a session no check was made of is resumed as verified
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_session_no_check_was_made_of_is_not_resumed_as_verified
+--- old
+        let ticket = ticket.filter(|t| t.proof().covers(self.peer.identity()));
+--- new
+        let ticket = ticket.filter(|t| t.proof() == t.proof());
+
+=== a session whose peer nobody verified is taken as one verified
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_ticket_covers_what_its_check_was_asked
+--- old
+            TicketProof::Checked { by, host, .. } => (by != VerifiedBy::Nobody, host),
+--- new
+            TicketProof::Checked { host, .. } => (true, host),

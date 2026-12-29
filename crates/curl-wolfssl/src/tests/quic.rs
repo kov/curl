@@ -399,3 +399,28 @@ fn a_quic_session_never_writes_through_the_bio() {
     let mut s = quic(lib, &id, &mut kept, false, &|_| Ok(())).unwrap();
     drive(&mut s, &id, &mut kept, HOST, None, &mut |_| {});
 }
+
+/// A peer to be verified must have shown a certificate, as over a stream,
+/// its name to be checked or not.
+#[test]
+fn a_quic_peer_to_be_verified_must_show_a_certificate() {
+    for verify_peer in [true, false] {
+        let id = identity(|i| {
+            i.verify_peer = verify_peer;
+            i.verify_host = false;
+        });
+        let lib = Fake::new(World {
+            peer: PeerKey::None,
+            ..World::default()
+        });
+        let mut kept = Kept::new();
+        let mut s = quic(lib, &id, &mut kept, false, &|_| Ok(())).unwrap();
+        let want = match verify_peer {
+            true => Err(ErrorKind::PeerFailedVerification),
+            false => Ok(()),
+        };
+        assert_eq!(done(&mut s, &id, &mut kept, HOST), Some(want));
+        let line = "fail: PeerFailedVerification: unable to get peer certificate";
+        assert_eq!(has(&kept.notes.0, line), verify_peer);
+    }
+}

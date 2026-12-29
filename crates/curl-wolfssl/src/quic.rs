@@ -8,7 +8,9 @@
 //! is done (`Curl_vquic_report_handshake`, `Curl_vquic_tls_verify_peer`).
 
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, VerifiedBy};
+use curl_core::tls::{
+    Checked, LibraryAnswer, PeerEvidence, PeerName, Residuals, StatusProof, VerifiedBy,
+};
 use curl_core::tls::{
     Chosen, DriveCall, QuicContextSetup, QuicTls, TlsCx, TlsIdentity, TlsNative, TlsPeerKind,
     TlsTicket,
@@ -64,7 +66,19 @@ fn check_peer<S: Ssl>(
         PeerName::not_asked(cx)
     };
     let pin = session::verify_pinned(ssl, cx)?;
-    Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE)
+    // As for a stream session, a peer to be verified must have shown a
+    // certificate.
+    let shown = ssl.has_peer_cert();
+    if identity.verify_peer && !shown {
+        return Err(cx.fail(
+            ErrorKind::PeerFailedVerification,
+            format_args!("unable to get peer certificate"),
+        ));
+    }
+    let peer = PeerEvidence::leaf(cx, shown.then_some(&()));
+    let status = StatusProof::not_asked(cx);
+    let by = VerifiedBy::Library;
+    Checked::new(cx, by, peer, status, pin, name, Residuals::NONE)
 }
 
 impl<W: Wolfssl> QuicTls for QuicSession<W> {

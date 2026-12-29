@@ -21,7 +21,7 @@ use crate::ffi;
 use crate::sys::PACKAGE;
 use curl_core::tls::hostcheck::{self, CertName, NameMatch};
 use curl_core::tls::pin::{self, Pin};
-use curl_core::tls::{Checked, PeerName, Residuals, VerifiedBy};
+use curl_core::tls::{Checked, PeerEvidence, PeerName, Residuals, StatusProof, VerifiedBy};
 
 /// A certificate this crate holds a reference to, freed as it goes.
 pub(crate) struct Cert(NonNull<X509>);
@@ -882,7 +882,10 @@ pub(crate) fn check_peer(
             && let Pin::NotAsked(pin) = pin::of(io)
         {
             let name = PeerName::not_asked(io);
-            return Checked::new(io, VerifiedBy::Nobody, pin, name, Residuals::NONE);
+            let peer = PeerEvidence::leaf::<Cert>(io, None);
+            let status = StatusProof::not_asked(io);
+            let by = VerifiedBy::Nobody;
+            return Checked::new(io, by, peer, status, pin, name, Residuals::NONE);
         }
         return Err(io.fail(
             ErrorKind::PeerFailedVerification,
@@ -906,11 +909,17 @@ pub(crate) fn check_peer(
     }
     // SecTrust, unless OpenSSL verified it (which an application's own
     // verify callback may have made it do).
-    let by_sectrust = !trusted
-        && identity.verify_peer
-        && sectrust(identity)
-        && apple_verify(ssl, identity, host, kind, reused, from_sectrust, io)?;
-    if by_sectrust {
+    let by_sectrust = if !trusted && identity.verify_peer && sectrust(identity) {
+        apple_verify(ssl, identity, host, kind, reused, from_sectrust, io)?
+    } else {
+        None
+    };
+    let by = match (&by_sectrust, trusted) {
+        (Some(_), _) => VerifiedBy::SecTrust,
+        (None, true) => VerifiedBy::Library,
+        (None, false) => VerifiedBy::Nobody,
+    };
+    if by_sectrust.is_some() {
         io.info(format_args!("SSL certificate verified via Apple SecTrust."));
         io.verified(openssl_sys::X509_V_OK);
         if !reused {
@@ -938,12 +947,16 @@ pub(crate) fn check_peer(
     }
     // C checks the status of a new session only: a resumed one carries
     // none. SecTrust checked it with the chain if it verified the peer.
-    #[cfg(not(no_ocsp))]
-    if identity.options.verify_status && !by_sectrust && !reused {
-        // SAFETY: the session's SSL; its context is its own.
-        let ctx = NonNull::new(unsafe { openssl_sys::SSL_get_SSL_CTX(ssl.as_ptr()) });
-        crate::ocsp::check(ssl, ctx.expect("an SSL's context"), io)?;
-    }
+    let status = match by_sectrust {
+        Some(status) => status,
+        #[cfg(not(no_ocsp))]
+        None if identity.options.verify_status && !reused => {
+            // SAFETY: the session's SSL; its context is its own.
+            let ctx = NonNull::new(unsafe { openssl_sys::SSL_get_SSL_CTX(ssl.as_ptr()) });
+            crate::ocsp::check(ssl, ctx.expect("an SSL's context"), io)?
+        }
+        None => StatusProof::not_asked(io),
+    };
     check_issuer(&cert, identity, io)?;
     // Checked whether the peer is verified or not (`ossl_check_pinned_key`).
     let pin = match pin::of(io) {
@@ -961,12 +974,14 @@ pub(crate) fn check_peer(
             }
         }
     };
-    let by = match (by_sectrust, trusted) {
-        (true, _) => VerifiedBy::SecTrust,
-        (false, true) => VerifiedBy::Library,
-        (false, false) => VerifiedBy::Nobody,
+    // Resumed, the peer's certificate is the one its session kept: what
+    // vouches for it is the check that session came from.
+    let peer = if reused {
+        PeerEvidence::resumed(io)
+    } else {
+        PeerEvidence::leaf(io, Some(&cert))
     };
-    Checked::new(io, by, pin, name, Residuals::NONE)
+    Checked::new(io, by, peer, status, pin, name, Residuals::NONE)
 }
 
 /// What Apple's SecTrust is asked of a new session's peer's status.
@@ -1008,8 +1023,8 @@ pub(crate) fn sectrust_status(
 
 /// The peer as Apple's SecTrust finds it (`ossl_apple_verify`), named as
 /// the session named it to the peer if by name (`peer->sni`), else as the
-/// URL does, and only if the name is to be checked: `Ok(true)` if trusted;
-/// an error other than its failing to verify fails the transfer.
+/// URL does, and only if the name is to be checked: what it proves of the
+/// peer's status if trusted, none if not; an error other than its failing to verify fails the transfer.
 #[cfg(all(target_os = "macos", feature = "apple-sectrust"))]
 fn apple_verify(
     ssl: NonNull<SSL>,
@@ -1019,7 +1034,7 @@ fn apple_verify(
     reused: bool,
     from_sectrust: bool,
     io: &mut TlsCx<'_>,
-) -> Result<bool, ErrorKind> {
+) -> Result<Option<StatusProof>, ErrorKind> {
     let mut sni = Vec::new();
     let trimmed = host.strip_suffix(b".").unwrap_or(host);
     let name: &[u8] = if kind == TlsPeerKind::Name && trimmed.len() < usize::from(u16::MAX) {
@@ -1055,7 +1070,7 @@ fn apple_verify(
     _: bool,
     _: bool,
     _: &mut TlsCx<'_>,
-) -> Result<bool, ErrorKind> {
+) -> Result<Option<StatusProof>, ErrorKind> {
     unreachable!("SecTrust is asked only in a build with it")
 }
 

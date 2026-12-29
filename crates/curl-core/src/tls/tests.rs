@@ -1086,7 +1086,9 @@ fn a_session_is_kept_only_once_its_peer_is_checked() {
             panic!("nothing pinned")
         };
         let name = PeerName::not_asked(cx);
-        Checked::new(cx, by, pin, name, Residuals::NONE).map(|_| ())
+        let peer = PeerEvidence::leaf(cx, Some(b"a certificate"));
+        let status = StatusProof::not_asked(cx);
+        Checked::new(cx, by, peer, status, pin, name, Residuals::NONE).map(|_| ())
     };
     let taken = |cx: &mut TlsCx<'_>| {
         let t = cx.take_session()?;
@@ -1139,6 +1141,33 @@ fn a_session_is_kept_only_once_its_peer_is_checked() {
         checks(cx, VerifiedBy::Library).unwrap();
         assert_eq!(taken(cx), Some((b"held".to_vec(), false)), "its own");
     });
+}
+
+/// A session is given out to resume only if the check it came from covers
+/// what the connection asks for, from the cache or given by the connection
+/// it serves; one no check was made of is dropped, for a full handshake.
+#[test]
+fn a_session_no_check_was_made_of_is_not_resumed_as_verified() {
+    let ticket = || TlsTicket::new(b"t".to_vec(), TLS1_3, None, 0, Expiry::NotSaid);
+    for verified in [true, false] {
+        let id = TryArc::try_new(identity(|i| {
+            i.options.session_cache = true;
+            i.verify_peer = verified;
+            i.verify_host = verified;
+        }))
+        .unwrap();
+        TlsCx::testing_kept(&id, b"example.com", &mut Kept::new(), |_, cx| {
+            cx.put_session(ticket());
+            assert_eq!(cx.take_session().is_some(), !verified, "the cache's");
+            assert!(cx.take_session().is_none(), "taken or dropped");
+            cx.put_session(ticket().testing_checked());
+            assert!(cx.take_session().is_some());
+            cx.own.given = Some(ticket());
+            assert_eq!(cx.take_given_session().is_some(), !verified, "given");
+            cx.own.given = Some(ticket().testing_checked());
+            assert!(cx.take_given_session().is_some());
+        });
+    }
 }
 
 /// Whether a handshake is put off for early data is decided in one place:

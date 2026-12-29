@@ -145,7 +145,7 @@ witness: curl-core tls::cache::spack::tests::an_alpn_is_kept_whatever_it_says
 file: crates/curl-core/src/tls/cache/spack.rs
 witness: curl-core tls::cache::spack::tests::fields_read_in_any_order_and_pack_in_c_s
 --- old
-    if s.sectrust {
+    if s.sectrust() {
         out.add(&[SECTRUST])?;
     }
 --- new

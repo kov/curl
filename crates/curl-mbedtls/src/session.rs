@@ -17,7 +17,9 @@ use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Farewell, Goodbye, On, RecvFailed, SendFailed, Text, TlsCx,
     TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsTicket, TlsWait,
 };
-use curl_core::tls::{Checked, Expiry, PeerName, PeerUntil, Residuals, Shaken, VerifiedBy};
+use curl_core::tls::{
+    Checked, Expiry, PeerEvidence, PeerName, PeerUntil, Residuals, Shaken, StatusProof, VerifiedBy,
+};
 
 use crate::library::{
     AGAIN, Call, Conn as _, Hex, LowHex, Mbedtls, Rc, Resume, Saved, as_c, c_string,
@@ -68,6 +70,8 @@ pub(crate) struct Session<G: Mbedtls> {
     /// the peer of the session offered to it is trusted.
     seen: PeerUntil,
     offered: PeerUntil,
+    /// The library took a session to resume.
+    resumes: bool,
 }
 
 impl<G: Mbedtls> Session<G> {
@@ -101,6 +105,7 @@ impl<G: Mbedtls> Session<G> {
             negotiated: None,
             seen: PeerUntil::UNSEEN,
             offered: PeerUntil::UNSEEN,
+            resumes: false,
         })
     }
 
@@ -491,6 +496,7 @@ impl<G: Mbedtls> Session<G> {
             Resume::Done => {
                 io.info(format_args!("SSL reusing session ID"));
                 self.offered = ticket.peer_until();
+                self.resumes = true;
                 true
             }
             Resume::Load(rc) => {
@@ -556,7 +562,26 @@ impl<G: Mbedtls> Session<G> {
         // The library matched the name in the handshake, its verify
         // callback keeping the name's failure where the host is checked.
         let name = PeerName::by_handshake(io);
-        let checked = Checked::new(io, VerifiedBy::Library, pin, name, Residuals::NONE)?;
+        // The library does not say whether it resumed: a handshake that did
+        // not has its verify callback see the peer's certificate. Where the
+        // application put a callback of its own in its place, the library
+        // is asked for it, which keeps it (`csrc/layout.c`); not of a
+        // session offered, whose own certificate that may be.
+        if !self.resumes && self.seen == PeerUntil::UNSEEN {
+            let conn = self.conn.as_ref().expect("made at the first step");
+            if let Some(der) = conn.peer_cert() {
+                self.seen = self.seen.and_cert(der);
+            }
+        }
+        let seen = self.seen != PeerUntil::UNSEEN;
+        let peer = if self.resumes && !seen {
+            PeerEvidence::resumed(io)
+        } else {
+            PeerEvidence::leaf(io, seen.then_some(&()))
+        };
+        let status = StatusProof::not_asked(io);
+        let by = VerifiedBy::Library;
+        let checked = Checked::new(io, by, peer, status, pin, name, Residuals::NONE)?;
         if self.alpn != Alpn::None {
             let conn = self.conn.as_ref().expect("made at the first step");
             let chosen = conn.alpn_selected().unwrap_or_default();

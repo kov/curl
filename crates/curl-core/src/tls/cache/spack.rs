@@ -10,7 +10,7 @@
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use super::{Expiry, Kept, PeerUntil, Ticket, TicketAlpn, TlsTicket, copy};
+use super::{Expiry, Kept, PeerUntil, Ticket, TicketAlpn, TicketProof, TlsTicket, copy};
 use crate::error::ErrorKind;
 use crate::tls::Chosen;
 
@@ -48,7 +48,7 @@ pub(super) fn pack(s: &Kept) -> Result<Vec<u8>, ErrorKind> {
         out.add(&[EARLYDATA])?;
         out.add(&early.to_be_bytes())?;
     }
-    if s.sectrust {
+    if s.sectrust() {
         out.add(&[SECTRUST])?;
     }
     if !s.quic_params.is_empty() {
@@ -91,7 +91,7 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<Kept, ErrorKind> {
         earlydata_max: 0,
         quic_params: Vec::new(),
         expiry: Expiry::NotSaid,
-        sectrust: false,
+        proof: TicketProof::Imported { sectrust: false },
         peer_until: PeerUntil::UNSEEN,
     };
     while let [tag, rest @ ..] = r.0 {
@@ -109,7 +109,7 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<Kept, ErrorKind> {
                 s.expiry = Expiry::from_wire(u64::from_be_bytes(r.array()?))
                     .ok_or(ErrorKind::ReadError)?;
             }
-            SECTRUST => s.sectrust = true,
+            SECTRUST => s.proof = TicketProof::Imported { sectrust: true },
             _ => return Err(ErrorKind::ReadError),
         }
     }

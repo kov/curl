@@ -505,3 +505,11 @@ witness: curl-wolfssl tests::early_data_waits_fails_and_is_rejected_as_c_s
                             IoResult::Ok | IoResult::Failed(_) => ShakeWait::Now,
 --- new
                             _ => ShakeWait::Now,
+
+=== a QUIC peer's missing certificate is taken for one
+file: crates/curl-wolfssl/src/quic.rs
+witness: curl-wolfssl tests::quic::a_quic_peer_to_be_verified_must_show_a_certificate
+--- old
+    let shown = ssl.has_peer_cert();
+--- new
+    let shown = true;

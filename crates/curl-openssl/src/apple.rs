@@ -10,7 +10,7 @@ use core::ptr::{self, NonNull};
 
 use curl_alloc::TryVec as _;
 use curl_core::error::ErrorKind;
-use curl_core::tls::TlsCx;
+use curl_core::tls::{StatusProof, TlsCx};
 use openssl_sys::{SSL, X509};
 
 use crate::x509::Text;
@@ -132,7 +132,8 @@ unsafe fn der_at(stack: *mut openssl_sys::OPENSSL_STACK, i: usize) -> Result<Der
 /// `no_revoke`, with the status the server stapled, which `verify_status`
 /// requires of a new session, `no_revoke` or not. A resumed session has
 /// no chain: its peer is trusted if its session came from one SecTrust
-/// verified (`from_verified`). `Ok(true)` if SecTrust trusts it.
+/// verified (`from_verified`). What SecTrust proves of the peer's status
+/// if it trusts it, none if not.
 ///
 /// # Safety
 /// `ssl` is the session's, its handshake done.
@@ -144,7 +145,7 @@ pub(crate) unsafe fn verify(
     reused: bool,
     from_verified: bool,
     io: &mut TlsCx<'_>,
-) -> Result<bool, ErrorKind> {
+) -> Result<Option<StatusProof>, ErrorKind> {
     // SAFETY: the session's SSL; the chain is its own.
     let stack = unsafe { openssl_sys::SSL_get_peer_cert_chain(ssl.as_ptr()) };
     let stack = stack.cast::<openssl_sys::OPENSSL_STACK>();
@@ -167,7 +168,7 @@ pub(crate) unsafe fn verify(
             "session reused, sectrust_session={}",
             u8::from(from_verified)
         ));
-        return Ok(from_verified);
+        return Ok(from_verified.then(|| StatusProof::not_asked(io)));
     }
     let mut ocsp: *mut u8 = ptr::null_mut();
     let mut ocsp_len: c_long = 0;
@@ -187,12 +188,17 @@ pub(crate) unsafe fn verify(
     match result {
         // A peer SecTrust trusts without a stapled status, where one is
         // required, fails as the OpenSSL check fails it.
-        Ok(()) if status.require_staple && ocsp.is_empty() => Err(io.fail(
-            ErrorKind::SslInvalidcertstatus,
-            format_args!("No OCSP response received"),
-        )),
-        Ok(()) => Ok(true),
-        Err(ErrorKind::PeerFailedVerification) => Ok(false),
+        Ok(()) if status.require_staple => {
+            match StatusProof::by_sectrust(io, ocsp, status.require_positive) {
+                Some(proof) => Ok(Some(proof)),
+                None => Err(io.fail(
+                    ErrorKind::SslInvalidcertstatus,
+                    format_args!("No OCSP response received"),
+                )),
+            }
+        }
+        Ok(()) => Ok(Some(StatusProof::not_asked(io))),
+        Err(ErrorKind::PeerFailedVerification) => Ok(None),
         Err(kind) => Err(kind),
     }
 }

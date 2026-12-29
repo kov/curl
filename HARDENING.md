@@ -311,15 +311,16 @@ own cleanup is refused with an error, not an `unreachable!`.
 
 ### Proofs, not booleans
 
-Where a later step must only run after a check, the check returns a value only its module can
-make, and the step takes it: `OriginTrusted` and `SameOrigin` from the gate, `HostVerified` from
-the SSH host-key check, `Checked` from TLS verification, `ConnReady` from a login or the named
-absence of one, without which a protocol's connect is not done. A `bool` at a decision point is a
-question someone answered elsewhere; an enum with a variant per case names the answer, and two
-positional `bool`s are a call site waiting to swap them. A proof is made from the fact itself,
-not from a flag about it: a head is final by its status code (`FinalHead::of`), and every
-handler of state that outlives the response (cookies, HSTS, Alt-Svc, Retry-After, the media
-type, the RTSP session) takes the token, so a 1xx or a 0xx head changes none of it.
+Where a later step must only run after a check, the check returns a value only its module can make,
+and the step takes it: `OriginTrusted` and `SameOrigin` from the gate, `HostVerified` from the SSH
+host-key check, `Checked` from TLS verification (a resumed session's from the proof its ticket
+carries), `ConnReady` from a login or the named absence of one, without which a protocol's connect
+is not done. A `bool` at a decision point is a question someone answered elsewhere; an enum with a
+variant per case names the answer, and two positional `bool`s are a call site waiting to swap them.
+A proof is made from the fact itself, not from a flag about it: a head is final by its status code
+(`FinalHead::of`), and every handler of state that outlives the response (cookies, HSTS, Alt-Svc,
+Retry-After, the media type, the RTSP session) takes the token, so a 1xx or a 0xx head changes none
+of it.
 
 ### Check, then change through what the check returns
 

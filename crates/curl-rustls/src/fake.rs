@@ -111,7 +111,7 @@ impl Default for World {
             version: TLS1_3,
             suite_name: "TLS13_AES_256_GCM_SHA384",
             group_name: "X25519MLKEM768",
-            certs: Vec::new(),
+            certs: vec![b"leaf-der"],
             pulled: Vec::new(),
             key_log: None,
         }

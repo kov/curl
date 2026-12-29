@@ -1321,3 +1321,42 @@ fn settings_told_apart_never_share_a_session() {
     ];
     assert!(shared.iter().copied().eq(named), "{shared:?}");
 }
+
+/// A session is resumed only where the check it came from covers all the
+/// connection asks for; one no check was made of, only where nothing is
+/// asked; one the application imported wherever its peer's status is not.
+#[test]
+fn a_ticket_covers_what_its_check_was_asked() {
+    let checked = |by, host, status| TicketProof::Checked { by, host, status };
+    let imported = |sectrust| TicketProof::Imported { sectrust };
+    let (library, nobody) = (VerifiedBy::Library, VerifiedBy::Nobody);
+    for bits in 0..8 {
+        let (peer, host, status) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+        let mut options = TlsOptions::NONE;
+        options.verify_status = status;
+        let origin = crate::tls::TlsOrigin::First;
+        let defaults = crate::tls::CaDefaults::NONE;
+        let id = TlsIdentity::for_tests(peer, host, options, defaults, origin);
+        let case = (peer, host, status);
+        assert_eq!(
+            TicketProof::None.covers(&id),
+            case == (false, false, false),
+            "{case:?}"
+        );
+        assert!(checked(library, true, true).covers(&id), "{case:?}");
+        assert!(
+            checked(VerifiedBy::SecTrust, true, true).covers(&id),
+            "{case:?}"
+        );
+        assert_eq!(checked(nobody, true, true).covers(&id), !peer, "{case:?}");
+        assert_eq!(checked(library, false, true).covers(&id), !host, "{case:?}");
+        assert_eq!(
+            checked(library, true, false).covers(&id),
+            !status,
+            "{case:?}"
+        );
+        for sectrust in [true, false] {
+            assert_eq!(imported(sectrust).covers(&id), !status, "{case:?}");
+        }
+    }
+}

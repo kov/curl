@@ -23,6 +23,20 @@ fn with<R>(id: &TryArc<TlsIdentity>, host: &[u8], f: impl FnOnce(&mut TlsCx<'_>)
     TlsCx::testing(id, host, &mut notes, |_, cx| f(cx))
 }
 
+/// The check of a peer that showed its certificate, whose status no one
+/// looked at.
+fn checked(
+    cx: &mut TlsCx<'_>,
+    by: VerifiedBy,
+    pin: Pinned,
+    name: PeerName,
+    residuals: Residuals,
+) -> Result<Checked, ErrorKind> {
+    let peer = PeerEvidence::leaf(cx, Some(b"a certificate"));
+    let status = StatusProof::not_asked(cx);
+    Checked::new(cx, by, peer, status, pin, name, residuals)
+}
+
 fn not_asked(cx: &TlsCx<'_>) -> Pinned {
     match pin::of(cx) {
         Pin::NotAsked(p) => p,
@@ -39,7 +53,7 @@ fn the_pin_is_read_from_the_session_s_identity() {
         let p = not_asked(cx);
         assert!(!p.matched());
         let name = PeerName::by_handshake(cx);
-        let c = Checked::new(cx, VerifiedBy::Library, p, name, Residuals::NONE).unwrap();
+        let c = checked(cx, VerifiedBy::Library, p, name, Residuals::NONE).unwrap();
         assert!(!c.pinned());
     });
     // The SHA-256 of `spki`, in base64.
@@ -55,7 +69,7 @@ fn the_pin_is_read_from_the_session_s_identity() {
         };
         let p = ask.check(cx, spki).unwrap();
         let name = PeerName::not_asked(cx);
-        let c = Checked::new(cx, VerifiedBy::Library, p, name, Residuals::NONE).unwrap();
+        let c = checked(cx, VerifiedBy::Library, p, name, Residuals::NONE).unwrap();
         assert!(c.pinned());
         let Pin::Asked(ask) = pin::of(cx) else {
             panic!("a key pinned")
@@ -84,12 +98,12 @@ fn a_token_of_another_session_fails_closed() {
     TlsCx::testing(&ours, b"example.com", &mut notes, |_, cx| {
         let name = PeerName::by_handshake(cx);
         assert_eq!(
-            Checked::new(cx, VerifiedBy::Library, theirs.0, name, Residuals::NONE).unwrap_err(),
+            checked(cx, VerifiedBy::Library, theirs.0, name, Residuals::NONE).unwrap_err(),
             ErrorKind::PeerFailedVerification
         );
         let pin = not_asked(cx);
         assert_eq!(
-            Checked::new(
+            checked(
                 cx,
                 VerifiedBy::Library,
                 pin,
@@ -104,7 +118,7 @@ fn a_token_of_another_session_fails_closed() {
         };
         let pin = not_asked(cx);
         assert_eq!(
-            Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap_err(),
+            checked(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap_err(),
             ErrorKind::PeerFailedVerification
         );
     });
@@ -138,12 +152,12 @@ fn a_name_not_checked_fails_closed_where_it_is_asked() {
             let case = (verify_peer, verify_host);
             let pin = not_asked(cx);
             let name = PeerName::not_asked(cx);
-            let r = Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE);
+            let r = checked(cx, VerifiedBy::Library, pin, name, Residuals::NONE);
             assert_eq!(r.is_ok(), !verify_host, "{case:?}");
             let follows = Residuals::NONE.host_check_follows_chain(cx);
             let pin = not_asked(cx);
             let name = PeerName::not_asked(cx);
-            let r = Checked::new(cx, VerifiedBy::Library, pin, name, follows);
+            let r = checked(cx, VerifiedBy::Library, pin, name, follows);
             assert_eq!(r.is_ok(), !verify_host || !verify_peer, "{case:?}");
             assert!(
                 hostcheck::check(cx, CertName::Dns(b"*.com")).is_none(),
@@ -151,18 +165,17 @@ fn a_name_not_checked_fails_closed_where_it_is_asked() {
             );
             let pin = not_asked(cx);
             let name = hostcheck::check(cx, CertName::Dns(b"EXAMPLE.com")).unwrap();
-            let c =
-                Checked::new(cx, VerifiedBy::Library, pin, name.into(), Residuals::NONE).unwrap();
+            let c = checked(cx, VerifiedBy::Library, pin, name.into(), Residuals::NONE).unwrap();
             assert_eq!(c.named(), NamedBy::Core);
             let LibraryAnswer::Matched(name) = LibraryAnswer::of(cx, true, true) else {
                 panic!("the answer for a match")
             };
             let pin = not_asked(cx);
-            let c = Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap();
+            let c = checked(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap();
             assert_eq!(c.named(), NamedBy::Library);
             let pin = not_asked(cx);
             let name = PeerName::by_handshake(cx);
-            let c = Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap();
+            let c = checked(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap();
             // A handshake matched the name only where it was asked to.
             let by = if verify_host {
                 NamedBy::Handshake
@@ -263,7 +276,7 @@ fn a_check_is_for_its_own_identity() {
     let c = with(&id, b"example.com", |cx| {
         let pin = not_asked(cx);
         let name = PeerName::by_handshake(cx);
-        Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap()
+        checked(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap()
     });
     assert!(c.is_for(&mine));
     assert!(!c.is_for(&theirs));
@@ -314,6 +327,7 @@ fn checks_are_equal_only_where_all_they_say_is() {
         verified: VerifiedBy::Library,
         pinned,
         named,
+        status: false,
     };
     let base = check(&id, false, NamedBy::Library);
     assert_eq!(base, check(&id, false, NamedBy::Library));
@@ -330,9 +344,14 @@ fn checks_are_equal_only_where_all_they_say_is() {
         };
         assert_ne!(base, other);
     }
+    let other = Checked {
+        status: true,
+        ..base.clone()
+    };
+    assert_ne!(base, other);
     assert_eq!(
         format!("{:?}", check(&id, true, NamedBy::Core)),
-        "Checked { verified: Library, pinned: true, named: Core, .. }"
+        "Checked { verified: Library, pinned: true, named: Core, status: false, .. }"
     );
 }
 
@@ -358,7 +377,7 @@ fn a_peer_nobody_verified_fails_closed_where_it_is_asked() {
     ] {
         with(&identity(true, false, None), b"example.com", |cx| {
             let (pin, name) = (not_asked(cx), PeerName::not_asked(cx));
-            let r = Checked::new(cx, by, pin, name, Residuals::NONE);
+            let r = checked(cx, by, pin, name, Residuals::NONE);
             match by {
                 VerifiedBy::Nobody => {
                     assert_eq!(r.unwrap_err(), ErrorKind::PeerFailedVerification);
@@ -368,8 +387,139 @@ fn a_peer_nobody_verified_fails_closed_where_it_is_asked() {
         });
         with(&identity(false, false, None), b"example.com", |cx| {
             let (pin, name) = (not_asked(cx), PeerName::not_asked(cx));
-            let r = Checked::new(cx, by, pin, name, Residuals::NONE);
+            let r = checked(cx, by, pin, name, Residuals::NONE);
             assert_eq!(r.unwrap().verified(), VerifiedBy::Nobody);
         });
     }
+}
+
+/// An identity that checks the peer, its name and its certificate's status
+/// as told, keeping its sessions.
+fn asking(verify_peer: bool, verify_host: bool, verify_status: bool) -> TryArc<TlsIdentity> {
+    let mut options = TlsOptions::NONE;
+    options.verify_status = verify_status;
+    options.session_cache = true;
+    let origin = TlsOrigin::First;
+    let id = TlsIdentity::for_tests(verify_peer, verify_host, options, CaDefaults::NONE, origin);
+    TryArc::try_new(id).unwrap()
+}
+
+/// The check of what `peer` and `status` say, of a handshake that matched
+/// the name wherever it is asked to.
+fn on(
+    cx: &mut TlsCx<'_>,
+    peer: PeerEvidence,
+    status: StatusProof,
+    residuals: Residuals,
+) -> Result<Checked, ErrorKind> {
+    let (pin, name) = (not_asked(cx), PeerName::by_handshake(cx));
+    let by = VerifiedBy::Library;
+    Checked::new(cx, by, peer, status, pin, name, residuals)
+}
+
+/// A peer that showed no certificate fails closed wherever it or its name
+/// is to be verified, whatever the library says, but where the backend
+/// checks the name only with a chain that is not verified.
+#[test]
+fn a_peer_that_showed_no_certificate_fails_closed_where_it_is_asked() {
+    for (verify_peer, verify_host) in [(true, true), (false, true), (true, false), (false, false)] {
+        with(
+            &asking(verify_peer, verify_host, false),
+            b"a.example",
+            |cx| {
+                let case = (verify_peer, verify_host);
+                let mut run = |residuals| {
+                    let peer = PeerEvidence::leaf::<[u8]>(cx, None);
+                    let status = StatusProof::not_asked(cx);
+                    on(cx, peer, status, residuals).is_ok()
+                };
+                assert_eq!(
+                    run(Residuals::NONE),
+                    !verify_peer && !verify_host,
+                    "{case:?}"
+                );
+                let follows = Residuals::NONE.with(Residual::HostCheckFollowsChain);
+                assert_eq!(run(follows), !verify_peer, "{case:?}");
+            },
+        );
+    }
+}
+
+/// Where the status is to be checked, one that was not looked at fails
+/// closed, whether the peer is verified or not; a library's answer is
+/// proof only as its one value for good, and SecTrust's trust only if it
+/// was told to require a positive answer and the peer stapled one.
+#[test]
+fn a_status_not_found_good_fails_closed_where_it_is_asked() {
+    for verify_peer in [true, false] {
+        with(
+            &asking(verify_peer, verify_peer, true),
+            b"a.example",
+            |cx| {
+                let mut run = |make: &dyn Fn(&TlsCx<'_>) -> Option<StatusProof>| {
+                    let peer = PeerEvidence::leaf(cx, Some(b"a certificate"));
+                    let status = make(cx).unwrap_or_else(|| StatusProof::not_asked(cx));
+                    on(cx, peer, status, Residuals::NONE).is_ok()
+                };
+                assert!(!run(&|_| None));
+                assert!(run(&|cx| StatusProof::of(cx, 0, 0)));
+                for answer in [1, 2, -1] {
+                    assert!(!run(&|cx| StatusProof::of(cx, answer, 0)), "{answer}");
+                }
+                assert!(run(&|cx| StatusProof::by_sectrust(cx, b"staple", true)));
+                assert!(!run(&|cx| StatusProof::by_sectrust(cx, b"", true)));
+                assert!(!run(&|cx| StatusProof::by_sectrust(cx, b"staple", false)));
+            },
+        );
+    }
+    // A peer not to be verified that has no certificate has no status.
+    with(&asking(false, false, true), b"a.example", |cx| {
+        let peer = PeerEvidence::leaf::<[u8]>(cx, None);
+        let status = StatusProof::not_asked(cx);
+        on(cx, peer, status, Residuals::NONE).unwrap();
+    });
+}
+
+/// What was seen of another session's peer, or found of its status, fails
+/// the check closed.
+#[test]
+fn evidence_of_another_session_fails_closed() {
+    let theirs = with(&asking(true, true, false), b"a.example", |cx| {
+        let peer = PeerEvidence::leaf(cx, Some(b"a certificate"));
+        (peer, StatusProof::not_asked(cx))
+    });
+    with(&asking(true, true, false), b"a.example", |cx| {
+        let status = StatusProof::not_asked(cx);
+        on(cx, theirs.0, status, Residuals::NONE).unwrap_err();
+        let peer = PeerEvidence::leaf(cx, Some(b"a certificate"));
+        on(cx, peer, theirs.1, Residuals::NONE).unwrap_err();
+    });
+}
+
+/// A session resumed vouches for its peer by the check its ticket carries,
+/// and one curl-core did not give out by nothing: a library's word that it
+/// resumed is not enough.
+#[test]
+fn a_session_resumed_is_checked_as_its_ticket_was() {
+    let resume = |cx: &mut TlsCx<'_>| {
+        let (peer, status) = (PeerEvidence::resumed(cx), StatusProof::not_asked(cx));
+        on(cx, peer, status, Residuals::NONE)
+    };
+    let id = asking(true, true, false);
+    let mut kept = crate::tls::Kept::new();
+    TlsCx::testing_kept(&id, b"a.example", &mut kept, |_, cx| {
+        assert_eq!(resume(cx).unwrap_err(), ErrorKind::PeerFailedVerification);
+        let peer = PeerEvidence::leaf(cx, Some(b"a certificate"));
+        let status = StatusProof::not_asked(cx);
+        on(cx, peer, status, Residuals::NONE).unwrap();
+        let expiry = super::super::Expiry::NotSaid;
+        let ticket =
+            super::super::TlsTicket::new(b"t".to_vec(), super::super::TLS1_3, None, 0, expiry);
+        cx.keep_session(ticket, super::super::PeerUntil::UNSEEN);
+        assert!(cx.take_session().is_some());
+        resume(cx).unwrap();
+        // None was given out since.
+        assert!(cx.take_session().is_none());
+        resume(cx).unwrap_err();
+    });
 }

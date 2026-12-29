@@ -10,7 +10,7 @@ use core::ffi::{c_char, c_int, c_long};
 use core::ptr::{self, NonNull};
 
 use curl_core::error::ErrorKind;
-use curl_core::tls::TlsCx;
+use curl_core::tls::{StatusProof, TlsCx};
 use openssl_sys::{SSL, SSL_CTX, X509};
 
 use crate::ffi;
@@ -46,13 +46,13 @@ unsafe fn named(f: unsafe extern "C" fn(c_long) -> *const c_char, code: c_int) -
     Text(text.unwrap_or(b""))
 }
 
-/// Check the status the peer stapled (`verifystatus`): 91 for each way it
-/// falls short, said as C says it.
+/// Check the status the peer stapled (`verifystatus`): the proof it is
+/// good, or 91 for each way it falls short, said as C says it.
 pub(crate) fn check(
     ssl: NonNull<SSL>,
     ctx: NonNull<SSL_CTX>,
     io: &mut TlsCx<'_>,
-) -> Result<(), ErrorKind> {
+) -> Result<StatusProof, ErrorKind> {
     let fail = |io: &mut TlsCx<'_>, why: core::fmt::Arguments<'_>| {
         io.fail(ErrorKind::SslInvalidcertstatus, why)
     };
@@ -82,7 +82,7 @@ fn response(
     s: *mut SSL,
     ctx: NonNull<SSL_CTX>,
     io: &mut TlsCx<'_>,
-) -> Result<(), ErrorKind> {
+) -> Result<StatusProof, ErrorKind> {
     let fail = |io: &mut TlsCx<'_>, why: core::fmt::Arguments<'_>| {
         io.fail(ErrorKind::SslInvalidcertstatus, why)
     };
@@ -114,7 +114,7 @@ fn basic(
     s: *mut SSL,
     ctx: NonNull<SSL_CTX>,
     io: &mut TlsCx<'_>,
-) -> Result<(), ErrorKind> {
+) -> Result<StatusProof, ErrorKind> {
     let fail = |io: &mut TlsCx<'_>, why: core::fmt::Arguments<'_>| {
         io.fail(ErrorKind::SslInvalidcertstatus, why)
     };
@@ -200,8 +200,10 @@ fn basic(
     // SAFETY: the library's text for any code.
     let name = unsafe { named(OCSP_cert_status_str, status) };
     io.info(format_args!("SSL certificate status: {name} ({status})"));
+    if let Some(proof) = StatusProof::of(io, status, openssl_sys::V_OCSP_CERTSTATUS_GOOD) {
+        return Ok(proof);
+    }
     match status {
-        openssl_sys::V_OCSP_CERTSTATUS_GOOD => Ok(()),
         openssl_sys::V_OCSP_CERTSTATUS_REVOKED => {
             // SAFETY: as above.
             let why = unsafe { named(OCSP_crl_reason_str, reason) };

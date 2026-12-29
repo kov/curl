@@ -135,3 +135,19 @@ witness: curl-mbedtls tests::more::the_goodbye_reads_past_what_still_comes
             Ok(Farewell::Reading)
 --- new
             Ok(Farewell::Waits(On::Recv))
+
+=== a handshake whose peer showed no certificate is taken for one that resumed
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::more::a_peer_whose_certificate_is_not_seen_resumed_a_session
+--- old
+            PeerEvidence::leaf(io, seen.then_some(&()))
+--- new
+            PeerEvidence::leaf(io, Some(&()))
+
+=== a peer only the application's own verify callback saw is taken for one that showed nothing
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::more::a_peer_the_application_s_own_callback_saw_has_shown_its_certificate
+--- old
+        if !self.resumes && self.seen == PeerUntil::UNSEEN {
+--- new
+        if false {

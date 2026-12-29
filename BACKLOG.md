@@ -124,3 +124,33 @@ Unix line ends could arrive with a dot too many at the start of such a line, and
 could fail. If a report of either comes, this is the change to look at: `LineAt::AfterBareLf` is the
 one place that decides it, and `--crlf` (`CURLOPT_CRLF`), which sends every line with a CRLF, avoids
 it. The other ways out are to send each bare LF as a CRLF, or to refuse it.
+
+## More of the hardening rules held by lint
+
+Clippy can hold three more rules once their hits are gone over (counted 2026-12-29, in shipped
+code):
+
+- `fn_params_excessive_bools` with one `bool` at most, 33 functions: two positional `bool`s become
+  enums, or a named type.
+- `cast_possible_truncation`, `cast_sign_loss` and `cast_possible_wrap`, 226 casts: each becomes a
+  `try_from`, or says why it cannot lose anything.
+- `wildcard_enum_match_arm`, 287 arms: those over a foreign library's answers and over states
+  first.
+
+## Fuzz what the scenarios do not reach
+
+`crates/curl-fuzz` runs HTTP/1, HTTP/2, WebSocket, proxies and the line protocols. Not reached:
+
+- **SSH.** The libraries parse the protocol; ours are the listings, the SCP replies and the
+  known-hosts answers. It needs a scripted `SshLibrary`, or those parsers called directly.
+- **HTTP/3 and TLS**, over the tests' fakes, for the promises: early data and resumed sessions
+  among them.
+- **Content codings**, with the real zlib, brotli and zstd, under a bound on what is made of an
+  input.
+- **The C interface**, by curl's own fuzzer linked to this library: its targets build and run
+  against it by hand; a script here would make that repeatable.
+
+## OpenSSL 4 has no engines
+
+`crates/curl-openssl/src/engine.rs` calls `ENGINE_*`, which OpenSSL 4 removed, so the library does
+not link with it. C leaves its engine code out there. The calls go behind what the build finds.

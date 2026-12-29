@@ -392,6 +392,37 @@ the compiler checks the destructure, not the sentence beside a `_`. Where a reco
 decision, a test reads the record (two identities differing in any input give different keys; a
 residual is asserted by the test that shows the weakness).
 
+## What the build holds
+
+A pattern a machine can check is checked by the build, so that code older than the pattern is
+held to it as well. Clippy denies, for the whole workspace (`Cargo.toml`), a result let go of
+with `let _`, text sliced at a byte offset, `unwrap`, `mem::forget`, a last match arm standing for
+one variant, and allocation that cannot fail (`clippy.toml`). An exception is an `expect` with its
+reason, at its line. Tests that read the sources (`crates/curl-sys-abi/src/lib.rs`) hold that
+unsafe code is only where `CLAUDE.md` lists it, that no comparison a connection, session or
+cached store is reused by passes over fields with `..`, and that the credential gate opens only
+where it may. Settings told apart never share a TLS session
+(`settings_told_apart_never_share_a_session`).
+
+A pattern added to this file comes with its check, or with the reason no machine can hold it.
+
+## Question C before copying it
+
+C's behaviour is what we copy, and copying a weakness makes it ours. Before a behaviour is
+ported, and again when a port changes one, ask of it, without waiting for a report:
+
+- Who may learn a secret by it: another host, port or user, a proxy, a log, a file?
+- What does it do when a check cannot be made, a setting is refused or a library says no: stop,
+  or go on with less?
+- What does it take an absent or empty value to permit?
+- What does it reuse, and what of the new transfer's settings is not asked about?
+- What can a peer make it do for ever, or as often as the peer likes?
+- What does it destroy or overwrite before the replacement is in hand?
+
+An answer that would trouble a user is put to the owner before the port lands, with what C does,
+run on the C build, and what a difference would change for an application. Whether to differ is
+the owner's decision, each time.
+
 ## Diverging from C for security
 
 Observable behaviour follows C, except where C's behaviour is the weakness. Then the rewrite
@@ -452,8 +483,9 @@ Sweep the tree for the patterns above, without waiting for a report:
 - `Copy` types holding pointers, and pointers handed out through the ABI into storage that can
   move or be freed while the application holds them;
 - narrowing with `try_from().expect` and unchecked subtraction of counts;
-- `as` casts on lengths and offsets; `let _ =`, `.ok()`, `unwrap_or_default()` and
-  `Err(_) => {}` on a `Result`, a foreign library's above all;
+- `as` casts on lengths and offsets; `.ok()`, `unwrap_or_default()` and `Err(_) => {}` on a
+  `Result`, a foreign library's above all;
+- a loop within one step that a peer can keep going, and whether its laps are counted;
 - a `RefCell` borrow, or a `&mut` into the core, held across a call into application code;
 - a reference held across a foreign call that may call back;
 - a call that may block after taking input, and what it asks of the caller's retry;

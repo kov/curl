@@ -133,6 +133,8 @@ declined by the owner). A patch alone does not close the row.
 Work the port list in the owner's order, typically: the score's highest-yield items, then
 security, then behaviour.
 
+- **C's behaviour questioned** (`HARDENING.md`, "Question C before copying it"): one that is not
+  safe goes to step 7 before it is ported.
 - **C's behaviour first**, as its own commit, citing the upstream commit; a restructure that
   makes the class impossible follows as another.
 - Each port runs its crates' whole suites, not only the tests it touched: a test left pinning

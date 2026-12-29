@@ -238,6 +238,8 @@ a security weakness is one: there the rewrite does the safe thing, as the owner 
 case (`HARDENING.md`, "Diverging from C for security"). Where
 compatibility and performance or efficiency pull apart, compatibility wins, and the faster way
 comes later as an addition or an opt-in. That choice is not a question for the user: take C's.
+Before copying a behaviour, ask whether it is safe, without waiting for curl to report it
+(`HARDENING.md`, "Question C before copying it"): what is not goes to the owner first.
 A deliberate difference from C is recorded, with the test that pins it, in `DIVERGENCE.md`.
 
 **Two values that must agree are one value.** A count and its pointer, an offset and its base, a
@@ -292,6 +294,12 @@ one will find it and the next regeneration eats it. Fix the generator or its inp
 - **After each batch of upstream security reports, and at the end of a large piece of work, run
   the two security reviews** in `HARDENING.md`: what would have prevented each report here, and
   the idiom audit of the tree. A reviewer's finding is a hypothesis until re-read at its lines.
+- **A rule a machine can check fails the build**, over old code as over new: a lint in
+  `Cargo.toml`, a type, or a test that reads the sources (`HARDENING.md`, "What the build
+  holds"). A rule only reviewers hold covers only what they thought to look at.
+- **Fuzz the promises, not only crashes**: a password never reaches another host, a reply split
+  otherwise comes to the same, a transfer ends. Code that reads what a peer sends gets a
+  scenario in `crates/curl-fuzz` with the promise it could break (`fuzz/README.md`).
 - **An unrun test is absent, not passing.** A skipped test, a feature missing from the build or a
   test number not in the run all read as success. Read `runtests.pl`'s skipped line, and check
   the test ran on both legs.

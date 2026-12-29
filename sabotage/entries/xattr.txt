@@ -28,10 +28,11 @@ witness: curl-tool xattr::tests::strips_credentials_as_c_does
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool stores_where_a_download_came_from
 --- old
-    if result.is_ok()
-        && op.xattr
+    if result.is_ok() {
+        store_origin(op, run, url, easy, &stream);
 --- new
-    if op.xattr
+    {
+        store_origin(op, run, url, easy, &stream);
 
 === the URL a download came from is stored with its password
 file: crates/curl-tool/src/xattr.rs

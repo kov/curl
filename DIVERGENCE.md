@@ -1372,7 +1372,7 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
 
 ## Files C empties before it knows their name
 
-- **`-O -J` empties no file while the server may still name another.** A response whose
+- **`-O -J` empties no file for a response that does not settle its name.** A response whose
   `Trailer:` names Content-Disposition has the URL-named file opened only where no file of that
   name is there: one that is fails the transfer (23) untouched. C opens it emptying as the body
   starts, then refuses the trailer's name (23), the old file gone. With `--retry`, a response
@@ -1380,7 +1380,9 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
   dropped when the next attempt starts and written out when none follows, and a longer one fails
   the transfer (23) where a file of the URL's name is there. C writes the body, or makes the empty
   file of a response without one, before the retry: the old file is emptied, and a name the next
-  response gives is then refused (23). Upstream, for the response without a body: #23858,
+  response gives is then refused (23). Any other response settles it, as in C: a 200 cut short
+  has emptied a file of the URL's name, and another name from the next attempt fails (23). Where
+  none was there, the file begun is removed and the new name taken; C fails (23). Upstream, for the response without a body: #23858,
   PR #23887. Pinned by `a_name_not_yet_final_empties_no_file` and
   `a_body_held_for_a_retry_is_the_output_without_one` (`crates/curl-tool/tests/http.rs`).
 

@@ -1807,8 +1807,8 @@ fn busy(body: &str) -> Vec<u8> {
 
 /// Under `-O -J --retry` the body of a response to be tried again is still
 /// the output if no attempt follows: with no retry left, its wait too
-/// long, or cut short. One too long to hold replaces no file, and
-/// otherwise leaves the file it began to a later attempt.
+/// long, or cut short. One too long to hold replaces no file, and the
+/// file it began otherwise goes for a later attempt's.
 #[test]
 fn a_body_held_for_a_retry_is_the_output_without_one() {
     let dir = scratch("held-body");
@@ -1856,7 +1856,125 @@ fn a_body_held_for_a_retry_is_the_output_without_one() {
     let got = run(vec![busy(&long), named.to_vec()], &[]);
     assert_eq!(got.code, 0, "{}", got.stderr);
     assert_eq!(std::fs::read(dir.join("other")).unwrap(), b"ok\n");
-    assert_eq!(std::fs::read(&file).unwrap(), b"");
+    assert!(!file.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Under `-O -J --retry` a download cut short was named by its response, or
+/// by the URL: a file that was there is emptied, and the next attempt
+/// naming another fails, as in C. A file the transfer made itself is
+/// removed, and the next attempt's name taken, the same one too.
+#[test]
+fn a_download_cut_short_names_its_file_anew() {
+    let dir = scratch("cut-named");
+    let at = dir.to_str().unwrap();
+    let cut = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\ncut".to_vec();
+    let named = |name: &str| {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename={name}\r\n\
+             Content-Length: 3\r\n\r\nok\n"
+        )
+        .into_bytes()
+    };
+    let moved = b"HTTP/1.1 302 Found\r\nLocation: /moved\r\nContent-Length: 0\r\n\
+                  Connection: close\r\n\r\n"
+        .to_vec();
+    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok\n".to_vec();
+    let old = dir.join("url-name");
+    for (there, conns, code, left) in [
+        (
+            true,
+            vec![cut.clone(), named("other")],
+            23,
+            ("url-name", ""),
+        ),
+        (
+            false,
+            vec![cut.clone(), named("other")],
+            0,
+            ("other", "ok\n"),
+        ),
+        (
+            false,
+            vec![cut.clone(), named("url-name")],
+            0,
+            ("url-name", "ok\n"),
+        ),
+        (
+            false,
+            vec![moved.clone(), cut, moved, ok],
+            0,
+            ("moved", "ok\n"),
+        ),
+    ] {
+        if there {
+            std::fs::write(&old, b"old").unwrap();
+        }
+        let s = Server::script(conns.into_iter().map(|c| vec![c]).collect());
+        let url = format!("{}url-name", s.url());
+        let run = curl(&[
+            "-sSL",
+            "-O",
+            "-J",
+            "--retry",
+            "1",
+            "--retry-all-errors",
+            "--output-dir",
+            at,
+            &url,
+        ]);
+        assert_eq!(run.code, code, "{left:?} {}", run.stderr);
+        let files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(files, [left.0]);
+        assert_eq!(std::fs::read_to_string(dir.join(left.0)).unwrap(), left.1);
+        std::fs::remove_file(dir.join(left.0)).unwrap();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--xattr` stores where a body came from with its file also when the
+/// body was held for a retry that did not follow: a pipe takes no
+/// attributes, which is warned of.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_held_body_is_saved_with_where_it_came_from() {
+    let dir = scratch("held-xattr");
+    let pipe = dir.join("url-name");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reader = {
+        let (pipe, done) = (pipe.clone(), done.clone());
+        std::thread::spawn(move || read_fifo(&pipe, &done))
+    };
+    let s = Server::new(b"HTTP/1.1 503 Busy\r\nRetry-After: 60\r\nContent-Length: 5\r\n\r\nlater");
+    let url = format!("{}url-name", s.url());
+    let at = dir.to_str().unwrap();
+    let mut args = vec![
+        "--no-progress-meter",
+        "-O",
+        "-J",
+        "--xattr",
+        "--output-dir",
+        at,
+    ];
+    args.extend(["--retry", "1", "--retry-max-time", "10", &url]);
+    let run = curl_columns(&args, Some("1000"));
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(reader.join().unwrap(), b"later");
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let warned = run
+        .stderr
+        .contains("Error setting extended attributes on '");
+    assert!(warned, "{}", run.stderr);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -86,6 +86,10 @@ pub(crate) struct Stream {
     /// The file this transfer opened, if a regular file, kept once it is
     /// closed: what `--remove-on-error` may remove.
     opened: Option<fs::FileId>,
+    /// The open file was made by this transfer, none being there, while
+    /// another attempt might follow: one that names its own file removes
+    /// it.
+    made: bool,
     /// The flag its file's sink holds, under a name a server gave: set
     /// once a transfer writing under a name the user gave has opened it.
     /// Kept past the close, for `--remove-on-error` to ask.
@@ -201,12 +205,12 @@ impl ServerNamed {
 pub(crate) struct FromHeader {
     /// `--output-dir`, which the name goes in.
     pub(crate) dir: Option<Vec<u8>>,
-    /// Header lines to show, held until the file is named (`headlist`),
-    /// and `body` after them.
+    /// Header lines to show, held until the file is named (`headlist`).
     held: Vec<Vec<u8>>,
-    /// Bytes held of the body of a response that is to be tried again. The
-    /// next may name another file, so this one is not emptied for it.
-    body: usize,
+    /// The body held of a response that is to be tried again, after the
+    /// lines. The next may name another file, so this one is not emptied
+    /// for it.
+    body: Vec<u8>,
     /// Another attempt may follow this one.
     again: bool,
     /// And would, the last response's status being one that may pass.
@@ -232,7 +236,7 @@ impl FromHeader {
         Ok(FromHeader {
             dir,
             held: Vec::new(),
-            body: 0,
+            body: Vec::new(),
             again,
             passing: false,
             late: false,
@@ -568,6 +572,7 @@ impl Output {
             utf8seq: [0; 5],
             server_named: run.clone(),
             opened: None,
+            made: false,
             taken: None,
             msgs,
         };
@@ -834,7 +839,19 @@ impl Stream {
         let Target::File { name, file } = &mut self.target else {
             unreachable!("only a file is opened");
         };
-        let late = self.name_from_header.as_ref().is_some_and(|f| f.late);
+        let from = self.name_from_header.as_ref();
+        let late = from.is_some_and(|f| f.late);
+        let again = from.is_some_and(|f| f.again);
+        // Whether none was there is asked only where it matters.
+        let mut made = true;
+        let mut emptied = |name: &[u8]| {
+            let name = Stream::c_name(name);
+            if again && let Ok(file) = fs::open_write(name, Keep::Absent, NEW_FILE_MODE) {
+                return Ok(file);
+            }
+            made = false;
+            fs::open_write(name, Keep::Nothing, NEW_FILE_MODE)
+        };
         let opened = match (self.clobber, &*name) {
             (Clobber::Never, _) => open_unclobbered(name.bytes_mut()),
             // A name the server gives does not replace a file, nor does
@@ -847,9 +864,10 @@ impl Stream {
             }
             (Clobber::Default, FileName::Given(name))
             | (Clobber::Always, FileName::Given(name) | FileName::FromServer(name)) => {
-                fs::open_write(Stream::c_name(name), Keep::Nothing, NEW_FILE_MODE)
+                emptied(name)
             }
         };
+        self.made = made;
         let name = name.bytes_mut();
         match opened {
             Ok(f) => {
@@ -1003,8 +1021,8 @@ impl Stream {
         if let Some(from) = &mut self.name_from_header {
             from.held.clear();
             let body = std::mem::take(&mut from.body);
-            if body > 0 {
-                note_thrown_away(self.msgs, body as u64);
+            if !body.is_empty() {
+                note_thrown_away(self.msgs, body.len() as u64);
                 return true;
             }
         }
@@ -1155,7 +1173,8 @@ impl Stream {
             return Write::Accepted;
         }
         if self.holds(body) {
-            return match self.hold(body) {
+            let from = self.name_from_header.as_mut().expect("it holds the body");
+            return match from.body.try_extend_from_slice(body) {
                 Ok(()) => Write::Accepted,
                 Err(OutOfMemory) => Write::Fail,
             };
@@ -1163,7 +1182,7 @@ impl Stream {
         if !self.create() {
             // Said once: what is held is not tried again at the end.
             if let Some(from) = &mut self.name_from_header {
-                from.body = 0;
+                from.body.clear();
             }
             return Write::Fail;
         }
@@ -1486,18 +1505,10 @@ impl Stream {
 
     /// Name the file `name`, in the output directory if one is given,
     /// as the server says (`set_filename`); not once it is open, unless
-    /// for an attempt whose bytes were thrown away: it is then closed.
+    /// for an attempt whose bytes were thrown away, which made it: it is
+    /// then removed. One that was there was emptied, which fails.
     fn rename(&mut self, name: Vec<u8>) -> bool {
-        let emptied = self.bytes == 0
-            && self.init == 0
-            && matches!(
-                self.target,
-                Target::File {
-                    name: FileName::Given(_),
-                    file: Some(_)
-                }
-            );
-        if emptied && self.close().is_err() {
+        if self.is_open_file() && self.made && self.bytes == 0 && !self.remove_made() {
             return false;
         }
         let dir = self
@@ -1530,6 +1541,16 @@ impl Stream {
         true
     }
 
+    /// Close and remove the file this transfer made, if it is still by its
+    /// name. Whether it is gone.
+    fn remove_made(&mut self) -> bool {
+        self.removable()
+            && self.close().is_ok()
+            && self
+                .file_name()
+                .is_some_and(|name| fs::with_c_name(name, fs::remove).is_ok())
+    }
+
     /// Whether `body` is of a response to be tried again, to hold while its
     /// file is neither named nor open.
     fn holds(&mut self, body: &[u8]) -> bool {
@@ -1540,10 +1561,8 @@ impl Stream {
         if !from.passing {
             return false;
         }
-        let held = from.body + body.len() <= HELD_BODY;
-        if held {
-            from.body += body.len();
-        } else {
+        let held = from.body.len() + body.len() <= HELD_BODY;
+        if !held {
             // It goes to the file, which must not be one that is there.
             from.late = true;
         }
@@ -1552,7 +1571,9 @@ impl Stream {
 
     /// Some of a body is held, for a file not made yet.
     pub(crate) fn holds_body(&self) -> bool {
-        self.name_from_header.as_ref().is_some_and(|f| f.body > 0)
+        self.name_from_header
+            .as_ref()
+            .is_some_and(|f| !f.body.is_empty())
     }
 
     /// The attempt that comes is the last there may be, or not.
@@ -1575,7 +1596,7 @@ impl Stream {
         from.held.try_push(copy)
     }
 
-    /// Write the lines held, as they came, and forget them
+    /// Write the lines held, as they came, and the body, and forget them
     /// (`tool_write_headers`).
     fn write_held(&mut self) -> std::io::Result<()> {
         let (held, body) = match &mut self.name_from_header {
@@ -1585,8 +1606,10 @@ impl Stream {
             ),
             None => return Ok(()),
         };
-        self.bytes += body as u64;
-        self.write_lines(&held)
+        self.write_lines(&held)?;
+        self.write_all(&body)?;
+        self.bytes += body.len() as u64;
+        Ok(())
     }
 
     fn write_lines(&mut self, lines: &[Vec<u8>]) -> std::io::Result<()> {

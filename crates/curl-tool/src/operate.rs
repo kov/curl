@@ -3851,8 +3851,12 @@ fn finish(
             // The body of a response that was to be tried again goes to it
             // too, however the transfer ended.
             let made = result.is_ok() && !easy.report().condition_unmet();
-            if (made || stream.holds_body()) && !stream.create_at_end() {
+            let held = stream.holds_body();
+            if (made || held) && !stream.create_at_end() {
                 result = result.and(Err(ErrorKind::WriteError));
+            }
+            if held && result.is_ok() {
+                store_origin(op, run, url.text, easy, &stream);
             }
             let opened = stream.is_open_file();
             // The time is set through the file this transfer opened, before
@@ -4003,25 +4007,8 @@ fn settle(
         result = Err(kind);
     }
     let mut stream = out.stream();
-    // `--xattr`, for a file the transfer opened.
-    if result.is_ok()
-        && op.xattr
-        && let Some(file) = stream.open_file()
-        && let Err(e) = crate::xattr::write(
-            file,
-            stream.file_name().unwrap_or_default(),
-            url,
-            easy.report(),
-            run.stdout,
-        )
-    {
-        let name = stream.file_name().unwrap_or_default();
-        msgs.warn(&[
-            b"Error setting extended attributes on '",
-            name,
-            b"': ",
-            os_message(&e).as_bytes(),
-        ]);
+    if result.is_ok() {
+        store_origin(op, run, url, easy, &stream);
     }
     // Standard output is flushed here; a file, when it is closed.
     if stream.to_stdout() && stream.flush().is_err() && result.is_ok() {
@@ -4029,6 +4016,29 @@ fn settle(
         result = Err(ErrorKind::WriteError);
     }
     result
+}
+
+/// `--xattr`, for a file the transfer opened: where the file of `url` came
+/// from, stored with it. A failure is warned of.
+fn store_origin(
+    op: &Operation<'_>,
+    run: &Shared<'_, '_>,
+    url: &[u8],
+    easy: &Easy,
+    stream: &output::Stream,
+) {
+    let name = stream.file_name().unwrap_or_default();
+    if op.xattr
+        && let Some(file) = stream.open_file()
+        && let Err(e) = crate::xattr::write(file, name, url, easy.report(), run.stdout)
+    {
+        run.msgs.warn(&[
+            b"Error setting extended attributes on '",
+            name,
+            b"': ",
+            os_message(&e).as_bytes(),
+        ]);
+    }
 }
 
 /// Remove the output file `name` a failed transfer wrote

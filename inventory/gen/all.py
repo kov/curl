@@ -28,9 +28,12 @@ def main():
             return subprocess.run(["git", "-C", str(ROOT), *args],
                                   check=True, capture_output=True,
                                   text=True).stdout
-        stale = git("diff", "--name-only", "--", "inventory")
+        # `avoided.md` is written by hand.
+        stale = git("diff", "--name-only", "--", "inventory",
+                    ":!inventory/avoided.md")
         stale += git("ls-files", "--others", "--exclude-standard", "--",
-                     "inventory/*.json", "inventory/*.md")
+                     "inventory/*.json", "inventory/*.md",
+                     ":!inventory/avoided.md")
         if stale:
             sys.exit(f"all.py: inventory is stale:\n{stale}")
 

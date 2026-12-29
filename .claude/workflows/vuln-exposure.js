@@ -36,6 +36,15 @@ commit. For each row in your range decide, from the Rust code, citing file:line,
   rewrite does what C does (say which).
 - UNKNOWN: say what would decide it.
 
+Then keep three facts apart, each with its evidence:
+- When: whether C's fix was in our tree before the Rust code for it was written (then the row counts
+  neither way).
+- Here: yes, in part or no, read from our own history at the commit before the port (git show <sha>^:path),
+  or from the code as it is where none is made yet; never inferred from C having had it.
+- Stopped by, only where Here is no: the compiler rule, or the type C's mistake does not get past, with
+  the commit that added it, and its witness (a compile_fail test or a sabotage entry), or "by reading". A
+  check or a test we wrote is not a shield, nor is what arrived with a port of C's change.
+
 Rules:
 - A verdict needs code evidence, not a fit from names. The rewrite follows C's observable
   behaviour, so logic bugs are inherited unless the design blocks them: check.
@@ -44,7 +53,7 @@ Rules:
 - An unfixed weakness C shares is labelled "C weakness".
 
 Write ${out}/<key>.md, one section per row: "### <id> - <title>", then the lines Verdict,
-Upstream (outcome and sha), Rust evidence (file:line and what it shows), Structural fix (or "-"),
+When, Here, Stopped by, Upstream (outcome and sha), Rust evidence (file:line and what it shows), Structural fix (or "-"),
 Confidence (high, medium, low). End with a table: id | verdict | one-line reason.`
 
 const SUMMARY = {

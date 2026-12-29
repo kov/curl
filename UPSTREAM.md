@@ -114,6 +114,18 @@ design (the type or owner named); not applicable; or unknown, with what would de
 affected row gets the structural fix that would make it impossible, not only the patch.
 Upstream's "not a bug" still gets a statement of what the rewrite does.
 
+Keep three facts apart on each row, each with its evidence:
+
+- When: whether C's fix was in our tree before the Rust code for it was written. Such a row
+  counts neither way.
+- Here: yes, in part or no, read from our own history at the commit before the port, or from the
+  code as it is where none is made yet.
+- What stopped it, only where Here is no: the compiler rule, or the type that C's mistake does not
+  get past, with the commit that added it. A check or a test we wrote is not a shield. A reason
+  that arrived with a port of C's change is not one either.
+
+Only a row stopped by the language or the design counts as avoided. A port never does.
+
 For an inventory of more than a few dozen rows, the `vuln-exposure` workflow
 (`.claude/workflows/vuln-exposure.js`, args `{inventory, out, ranges}` with `out` under
 `build/`) runs readers per range of rows, read-only, then an independent reviewer that re-reads
@@ -231,8 +243,14 @@ push does not waive them: say which has not run, and ask again.
   not: the aim is fewer hits at each catch-up, not only quick ports. It gives, by our own
   history, how many were present, how many a type or a design would have stopped and how many
   nothing would; the structural changes, ranked; and the same idiom still open elsewhere. The
-  owner picks the changes; those not made now go to `BACKLOG.md`. It holds back no push. The
-  counts go on the page, beside the last catch-up's.
+  owner picks the changes; those not made now go to `BACKLOG.md`, but for a class that hit twice
+  (`HARDENING.md`). It holds back no push. The counts go on the page, beside the last catch-up's.
+- Add the catch-up's public rows to `inventory/avoided.md`, the one tracked record: the report,
+  curl's severity and C-mistake flag, When, Here, what stopped it, the commit and the witness. Our
+  own defects found since the last close go in the same table, graded by curl's policy. A
+  verdict that changes keeps the old one beside it, with the reason. A weakness that is not
+  public has no row until it is. The page gives two figures beside the last catch-up's: rows
+  avoided out of rows tested, and days from C's fix to ours.
 - What is left undone listed for the next catch-up; the rest of the `build/` notes deleted,
   their conclusions landed.
 - A new private page for the owner, published last: the CVE analysis as it stands after this

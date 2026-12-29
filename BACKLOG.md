@@ -70,15 +70,18 @@ Notes on the design:
 - **Ruled out.** Telling a library apart by one of its objects: none of these libraries has a
   stable type tag, and every query function reads the pointer first.
 
-## A read loop spends a budget, if unbounded reads come back
+## A read loop spends a budget
 
-Five defects in five weeks were read loops with no bound of their own, each fixed with a counter
-of its own (`cc188f2fab`, `fc1b8247d4`, `913b447296`, `c0a2144e05`, `1ff858ae85`): a peer that
-keeps data coming held a transfer, or the multi, for as long as it liked. The structural shape is
-for `xfer_recv` and the layers' `recv` to take a `&mut Budget` whose `spend()` fails with
-"yield" once the pass has done its share, so a loop without a bound cannot call a read. It
-touches every receive call site, and a hunt over the tree (2026-12) found no open instance, so it
-waits until the class produces another defect; that defect is the place to start.
+Due before the next merge from upstream: the class has hit again and again (`HARDENING.md`, "What
+would have prevented it").
+
+Seven defects were read loops with no bound of their own, each fixed with a counter of its own
+(`cc188f2fab`, `fc1b8247d4`, `913b447296`, `c0a2144e05`, `1ff858ae85`, and IMAP's and SMTP's DONE,
+`34bcb6fb64`): a peer that keeps data coming held a transfer, or the multi, for as long as it
+liked. FTP's DONE had been capped, and the two loops like it were not. The structural shape is for
+`xfer_recv` and the layers' `recv` to take a `&mut Budget` whose `spend()` fails with "yield" once
+the pass has done its share, so a loop without a bound cannot call a read. It touches every
+receive call site. `pingpong::drive::Laps` counts for the line protocols' DONE.
 
 ## An IMAP URL's parameters are parsed as what they are
 

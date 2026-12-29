@@ -459,10 +459,16 @@ disclosed HackerOne reports, upstream's fix commits):
 3. What language feature or design would have made it impossible here.
 4. Whether the C idiom behind it is needed for C's observable behaviour, or internal shape only.
 5. The class: search the tree for other instances of the same idiom, reachable or not.
+6. A shield is shown, not argued: a `compile_fail` test that writes C's mistake and fails with the
+   intended error, or a planted fault that puts C's shape back and is caught. Until then the row
+   says "by reading".
 
 Rank the structural changes by the classes they close against their cost. A patch is right only
 where no type can hold the invariant (a foreign library's default, a policy); then the control
 is a test against the real library.
+
+A class that hits twice gets its structural change before the next merge, or the owner's written
+reason why not. It does not wait in `BACKLOG.md` for another defect.
 
 ### The idiom audit
 

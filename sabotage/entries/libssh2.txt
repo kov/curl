@@ -190,61 +190,48 @@ witness: curl-core proto::ssh::libssh2::tests::a_done_that_never_ends_times_out_
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
 --- old
-                    Err(failed) => failed,
+                    Ok(closed) => End::done(closed),
+                };
+                sc.to(cx, State::ScpChannelFree(end));
 --- new
-                    Err(failed) => {
-                        let _ = failed;
-                        Ok(())
-                    }
+                    Ok(closed) => End::done(closed),
+                };
+                let end = End::done(Closed::nothing_open());
+                sc.to(cx, State::ScpChannelFree(end));
 
 === an SCP channel that fails to be freed passes the upload
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
 --- old
-                        session_failure(rc)
-                    }
-                    Ok(closed) => {
+                let end = end.and(freed);
 --- new
-                        let _ = session_failure(rc);
-                        Ok(())
-                    }
-                    Ok(closed) => {
+                let _ = freed;
 
 === an SFTP file whose close fails is a transfer that succeeded
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::an_sftp_file_whose_close_fails_fails_the_transfer
 --- old
-                    Err(rc) => {
+                        let kind = failure_of(rc);
                         sc.next = None;
-                        sc.to(cx, State::Stop);
-                        session_failure(rc)
-                    }
+                        sc.to(cx, State::Ended(End::failed(kind)));
+                        Err(Halt::Fail(kind))
 --- new
-                    Err(rc) => {
                         let _ = rc;
-                        let Ok(closed) = Closed::of::<core::convert::Infallible>(Ok(()));
-                        sc.sftp_closed(cx, closed);
+                        sc.sftp_closed(cx, Closed::nothing_open());
                         Ok(())
-                    }
 
 === a failed SFTP close still runs the commands after the transfer
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::an_sftp_file_whose_close_fails_fails_the_transfer
 --- old
-                    Err(rc) => {
+                        let kind = failure_of(rc);
                         sc.next = None;
-                        sc.to(cx, State::Stop);
-                        session_failure(rc)
-                    }
 --- new
-                    Err(rc) => {
+                        let kind = failure_of(rc);
                         if let Some(next) = sc.next.filter(|&n| n != State::SftpClose) {
                             sc.to(cx, next);
                             return Ok(());
                         }
-                        sc.to(cx, State::Stop);
-                        session_failure(rc)
-                    }
 
 === a directory to list refused for another reason than missing is made
 file: crates/curl-core/src/proto/ssh/libssh2.rs
@@ -294,9 +281,9 @@ witness: curl-libssh2 tests::a_base64_key_checked_matches_whatever_follows_it
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::a_host_key_refused_closes_the_connection
 --- old
-            State::Stop => Rest::AtRest,
+            State::Stop | State::Ended(_) => Rest::AtRest,
 --- new
-            State::Stop | State::SessionFree => Rest::AtRest,
+            State::Stop | State::Ended(_) | State::SessionFree => Rest::AtRest,
 
 === a session's freeing that failed is said in words asked of the session let go of
 file: crates/curl-core/src/proto/ssh/libssh2.rs
@@ -328,15 +315,13 @@ witness: curl-core proto::ssh::libssh2::tests::a_transfer_removed_midway_gives_i
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
 --- old
-            if let Err(Halt::Fail(kind)) = ran {
-                trace::fail_with(cx, kind, &[&text]);
-            }
-            sc.to(cx, State::ScpChannelFree);
+            trace::fail_with(cx, kind, &[&text]);
+            sc.to(cx, State::ScpChannelFree(End::failed(kind)));
+            return Err(Halt::Fail(kind));
 --- new
-            sc.to(cx, State::ScpChannelFree);
-            if let Err(Halt::Fail(kind)) = ran {
-                trace::fail_with(cx, kind, &[&text]);
-            }
+            sc.to(cx, State::ScpChannelFree(End::failed(kind)));
+            trace::fail_with(cx, kind, &[&text]);
+            return Err(Halt::Fail(kind));
 
 === a host missing from a known-hosts file read in part is asked about
 file: crates/curl-core/src/proto/ssh/hostkey.rs
@@ -443,3 +428,19 @@ features: test-util,debug-hooks
 self.left.saturating_sub(n.max(Share::LEAST))
 --- new
 self.left.saturating_sub(n)
+
+=== an SCP upload's end forgets the failure it came with
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::an_end_keeps_its_first_failure
+--- old
+            End(self.0.and(next.0))
+--- new
+            next
+
+=== a libssh2 call that failed without saying why reads as gone well
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
+--- old
+        Ok(()) | Err(Halt::Again) => ErrorKind::Ssh,
+--- new
+        Ok(()) | Err(Halt::Again) => ErrorKind::SendError,

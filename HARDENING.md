@@ -224,7 +224,8 @@ output whose close C does not look at ends through `Closed::ignored_as_c`, which
 choice where it is made instead of leaving it to a dropped `Result`. A protocol that wrote a
 file or a remote handle (`file:`'s upload, an SFTP file, libssh2's SCP channel) does the same
 with `proto::closed::Closed`: the step that ends the transfer as done takes it, and a broken
-transfer's close is let go of by name (`Closed::let_go`).
+transfer's close is let go of by name (`Closed::let_go`). Over libssh2 the states after the close
+carry how the transfer ended (`End`), and DONE takes no other stop for success.
 
 ### An exchange ends when its awaited end is seen
 

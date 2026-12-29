@@ -3858,6 +3858,18 @@ fn scp_s_sends_are_said_as_c_says_them() {
     );
 }
 
+/// A transfer that failed on the way ends as that failure, whatever the
+/// steps after it come to.
+#[test]
+fn an_end_keeps_its_first_failure() {
+    let done = || End::done(Closed::nothing_open());
+    let failed = End::failed(ErrorKind::SendError);
+    assert_eq!(failed.and(done()), failed);
+    assert_eq!(failed.and(End::failed(ErrorKind::Ssh)), failed);
+    assert_eq!(done().and(failed), failed);
+    assert_eq!(done().and(done()).result(), Ok(()));
+}
+
 /// SCP: the upload's channel opened at the file's size and mode, written
 /// and ended in C's order; a failed EOF said and passed over, a channel
 /// that fails to close or to be freed failing the upload, the end not
@@ -3935,6 +3947,8 @@ fn scp_s_channel_as_c_drives_it() {
     for (code, kind) in [
         (-28, ErrorKind::UploadFailed),
         (-5, ErrorKind::UploadFailed),
+        // A failure though it says none.
+        (0, ErrorKind::UploadFailed),
         (-15, ErrorKind::LoginDenied),
         (-7, ErrorKind::SendError),
     ] {
@@ -3956,6 +3970,7 @@ fn scp_s_channel_as_c_drives_it() {
     for (code, kind) in [
         (-28, ErrorKind::RemoteFileNotFound),
         (-5, ErrorKind::Ssh),
+        (0, ErrorKind::Ssh),
         (-7, ErrorKind::SendError),
     ] {
         let w = world_with(&[("/home/u/f", "x")], |w| {

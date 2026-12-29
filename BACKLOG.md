@@ -29,7 +29,8 @@ moves on without setting it, or sets it and then succeeds, ends the run with the
 and nothing in the types stops it.
 
 The libssh2 backend (`proto/ssh/libssh2.rs`) has no such field: each state's work returns a
-`Halt` (`Again` or `Fail`), and the failure is carried to the state that ends the run. The fix
+`Halt` (`Again` or `Fail`), and the states that end a transfer carry its `End`, made good only from
+the `Closed` of what the transfer wrote. The fix
 is to drive libssh's states the same way, so that the failure is a value the next state is
 handed instead of a field it reads. This means porting the libssh state machine
 (`lib/vssh/libssh.c`, 3,268 lines) to that pattern state by state. Each state's tests stay as

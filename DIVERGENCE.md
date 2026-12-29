@@ -347,6 +347,13 @@ so: weaknesses kept because C has them.
   `the_goodbye_waits_a_second_at_most` and `the_goodbye_frees_all_past_its_deadline`
   (`crates/curl-core/src/proto/ssh/libssh2/tests.rs`).
 
+- **An SCP channel that does not open fails the transfer, though libssh2 says no error.** C takes
+  the failure from the session's last error (`libssh2_session_error_to_CURLE`,
+  `lib/vssh/libssh2.c`), which is none for `LIBSSH2_ERROR_NONE`, and goes on without a channel.
+  Here it is a failure: 25 for an upload, 79 for a download. No server is known to bring it
+  about. Read in C, not run on it. Pinned by `scp_s_channel_as_c_drives_it`
+  (`crates/curl-core/src/proto/ssh/libssh2/tests.rs`).
+
 ## Replies C waits for without asking
 
 - **A message named without a mailbox is listed, and the list ends the transfer.**
@@ -1547,8 +1554,8 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
   (`crates/curl-core/src/conn/h2proxy/tests.rs` and `crates/curl-core/src/conn/h3proxy/tests.rs`).
 - **A connection whose protocol is mid-exchange is closed, not kept.** As a request ends, its
   connection is asked where its exchange stands (`LineConn::rest`). One with a ping-pong
-  command partly sent or its reply owed, or an SSH state machine short of its stop, closes, whichever exit left it so; a libssh2 machine a failure stopped where it would let go a file or a channel that was never opened owes nothing, and is kept. C keeps such a connection unless that
-  exit called `connclose`, so a later transfer takes it on with the old exchange's bytes still
+  command partly sent or its reply owed, or an SSH state machine short of its stop, closes,
+  whichever exit left it so. C keeps such a connection unless that exit called `connclose`, so a later transfer takes it on with the old exchange's bytes still
   to come. One such exit is a progress handler's abort while SSH's DONE waits:
   `ssh_block_statemach` returns on `Curl_pgrsCheck`'s failure without `connclose`. A libssh2
   connection whose host key was refused is another: its machine stops at `SSH_SESSION_FREE`

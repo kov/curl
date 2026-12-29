@@ -2978,10 +2978,10 @@ pub(crate) enum Closer { System, Hook(Handler<dyn SocketCloser>) }
 - `release` decides the connection's fate as `multi_done_locked` does, from what the pool knows
   (other leases, the route's reuse rules, a close mark, a layer spent, and where its
   protocol's exchange stands: `LineConn::rest`, `Rest::Owes(Owed)` for a ping-pong command
-  part sent or a reply owed, or an SSH state machine short of its stop, unless a libssh2 one a
-failure stopped where it would let go a file or channel never opened) and what the transfer reports in `Finish` (premature, reuse forbidden by
-  `CURLOPT_FORBID_REUSE`). A connection mid-exchange closes whichever exit left it so, where C
-  keeps it unless that exit marked it (DIVERGENCE.md):
+  part sent or a reply owed, or an SSH state machine short of its stop) and what the
+  transfer reports in `Finish` (premature, reuse forbidden by `CURLOPT_FORBID_REUSE`). A
+  connection mid-exchange closes whichever exit left it so, where C keeps it unless that exit
+  marked it (DIVERGENCE.md):
   `Released::{Idle, Evicted, Closed, Terminated}` so far,
   traced as "Connection #N to host H:P left intact", nothing, "shutting down connection #N",
   "closing connection #N". A connection kept idle may leave the pool over its `Limit`

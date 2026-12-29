@@ -447,6 +447,10 @@ pub fn limit_reached(func: &str, source: impl FnOnce(&mut Line)) -> bool {
     if !state.quiet {
         // Standard error is unbuffered and does not allocate. A failed
         // write there has nowhere to be reported.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write has nowhere to be reported"
+        )]
         let _ = io::stderr().write_all(line.bytes());
     }
     true
@@ -457,6 +461,10 @@ fn limit_line(func: &str, source: impl FnOnce(&mut Line)) -> Line {
     let mut line = Line::new();
     line.push(b"LIMIT ");
     source(&mut line);
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the line is cut where it is full"
+    )]
     let _ = writeln!(line, " {func} reached memlimit");
     line
 }
@@ -467,6 +475,10 @@ fn log_rust(build: impl FnOnce(&mut Line) -> fmt::Result) {
     line.push(b"MEM ");
     line.push(RUST_SOURCE.as_bytes());
     line.push(b" ");
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the line is cut where it is full"
+    )]
     let _ = build(&mut line);
     line.push(b"\n");
     log(&line);

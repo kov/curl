@@ -1,6 +1,16 @@
 //! Name resolution by c-ares: a channel for each resolve, driven by the
 //! transfer that asked, its sockets in the transfer's pollset, as C's
 //! `asyn-ares.c` does it.
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![allow(unsafe_code)]
 
 mod sys;

@@ -2,6 +2,12 @@
 //! anything of it is read, as the connection is made: never handed to
 //! quiche as an SSL.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![cfg(boringssl)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 

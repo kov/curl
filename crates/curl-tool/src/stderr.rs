@@ -27,6 +27,10 @@ pub(crate) struct LibraryText;
 
 impl curl_core::handler::TextSink for LibraryText {
     fn write(&self, text: &[u8]) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write has nowhere to be reported"
+        )]
         let _ = curl_os::fs::write_stderr(text);
     }
 }

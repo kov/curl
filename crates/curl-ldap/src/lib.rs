@@ -5,6 +5,17 @@
 //! an OpenLDAP 2.4; and on Windows WinLDAP, over a connection of its own,
 //! as `lib/ldap.c` drives it there (`USE_WIN32_LDAP`).
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
+
 #[cfg(all(test, any(ldap, windows)))]
 mod ber;
 #[cfg(ldap)]

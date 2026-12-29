@@ -14,6 +14,16 @@
 //! input that once failed, so `cargo test` keeps what fuzzing found.
 //! How to run them, and what to do with what they find: `fuzz/README.md`.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 // Test code: it may allocate as it likes.
 #![allow(
     clippy::disallowed_methods,

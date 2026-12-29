@@ -9,6 +9,12 @@
 //! own binary without the libtest harness, as the tracker is the global
 //! allocator.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use curl_alloc::Lock;

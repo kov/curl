@@ -7,6 +7,16 @@
 //! field's leading and trailing blanks are not refused
 //! (`..._no_rfc9113_leading_and_trailing_ws_validation`).
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![allow(unsafe_code)]
 
 mod sys;

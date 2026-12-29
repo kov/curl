@@ -1885,7 +1885,7 @@ fn acquire<H: Host>(
                 let tls = crate::conn::TlsWants::of(cx.easy());
                 Some(cx.rest.caches.pool.lending(share, &wanted, tls)?)
             }
-            _ => None,
+            Home::Multi => None,
         };
         let wanted = pool::Wanted {
             lending: lent.as_ref().map_or(pool::Lending::NONE, |l| l.lending()),

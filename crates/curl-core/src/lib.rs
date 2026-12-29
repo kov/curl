@@ -3,6 +3,16 @@
 //! This crate is the product. The C ABI in `curl-sys-abi` and the `curl`
 //! tool in `curl-tool` are built on it.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![forbid(unsafe_code)]
 // Tests may allocate infallibly; the non-test build is still checked.
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]

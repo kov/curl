@@ -15,7 +15,12 @@
 //! Only tests read it, so it allocates as tests do, and a source it
 //! cannot read is a failed test.
 
-#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    clippy::unwrap_used,
+    clippy::string_slice
+)]
 
 use std::collections::HashMap;
 use std::path::Path;

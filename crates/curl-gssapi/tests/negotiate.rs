@@ -5,6 +5,12 @@
 //! reads `CURL_STUB_GSS_CREDS` each time it is asked, so each case runs in
 //! a child process of this binary with the variable set.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![cfg(feature = "debug-hooks")]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 

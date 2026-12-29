@@ -186,6 +186,10 @@ impl Stdin {
             // A replay of held output that fails fails the transfer at its
             // next step, so the result has nothing more to say; C's tool
             // ignores it too.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a replay that fails fails the transfer at its next step"
+            )]
             let _ = cx.pause(cx.me(), PauseRequest::CONT);
         }
     }

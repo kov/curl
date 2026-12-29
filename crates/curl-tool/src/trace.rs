@@ -208,6 +208,10 @@ impl Sink {
 
     /// Write an entry. A failed write has nowhere to be reported.
     fn write(&mut self, bytes: &[u8]) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write has nowhere to be reported"
+        )]
         let _ = match self {
             Sink::Stdout(out) => out.write_all(bytes),
             Sink::Stderr | Sink::File { file: None, .. } => crate::stderr::Stderr.write_all(bytes),

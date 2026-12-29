@@ -4,6 +4,16 @@
 //! raw pointers and NUL-terminated strings are converted to and from the
 //! Rust API at this boundary and go no further.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![cfg_attr(all(feature = "nightly", target_arch = "aarch64"), feature(f128))]
 // Tests may allocate infallibly; the non-test build is still checked.
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
@@ -189,6 +199,121 @@ mod tests {
             checked.iter().any(|f| f == "ffi.rs"),
             "found only {checked:?}"
         );
+    }
+
+    /// The files with unsafe code, or that allow it, are the ones
+    /// `CLAUDE.md` lists, each way: a module that starts to need it is
+    /// named there, one under a crate's own leave too, and one that no
+    /// longer does is taken out.
+    #[test]
+    fn unsafe_is_allowed_only_where_the_list_says() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let guide = std::fs::read_to_string(root.join("CLAUDE.md")).unwrap();
+        let (_, list) = guide
+            .split_once("each opting in with `#![allow(unsafe_code)]`:\n")
+            .expect("the list's introduction");
+        let (list, _) = list.split_once("\n**").expect("the next rule");
+        // The names in backquotes that start an item, up to its colon; one
+        // that starts at `src/` or `tests/` is in the crate named before it.
+        let mut listed = std::collections::BTreeSet::new();
+        for item in list.split("\n- ") {
+            let (names, _) = item.split_once(':').unwrap_or_default();
+            let mut krate = "";
+            for name in names.split('`').skip(1).step_by(2) {
+                if name.starts_with("crates/") {
+                    krate = name.split_inclusive('/').take(2).last().unwrap();
+                    listed.insert(name.to_owned());
+                } else {
+                    listed.insert(format!("crates/{krate}{name}"));
+                }
+            }
+        }
+        assert!(listed.len() > 50, "the list was read: {listed:?}");
+        let mut files = Vec::new();
+        rust_files(&root.join("crates"), &mut files);
+        // Split, so that this file has no such text of its own.
+        let words = [
+            concat!("allow(unsafe", "_code)"),
+            concat!("unsafe", " {"),
+            concat!("unsafe", " fn "),
+            concat!("unsafe", " impl"),
+            concat!("unsafe", " extern"),
+        ];
+        let mut allowing = std::collections::BTreeSet::new();
+        for file in files {
+            // A listed crate's own tests of it, which no build ships.
+            if file
+                .file_stem()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .ends_with("tests")
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            let mut code = text.lines().filter(|l| !l.trim_start().starts_with("//"));
+            if code.any(|l| words.iter().any(|w| l.contains(w))) {
+                let file = file.strip_prefix(&root).unwrap().to_str().unwrap();
+                let file = file.replace('\\', "/");
+                // The shim is listed whole.
+                let shim = "crates/curl-sys-abi";
+                allowing.insert(if file.starts_with(shim) {
+                    shim.to_owned()
+                } else {
+                    file
+                });
+            }
+        }
+        // C, and so no such line in it.
+        listed.remove("crates/curl-sys-abi/csrc/va_fetch.c");
+        let unlisted: Vec<_> = allowing.symmetric_difference(&listed).collect();
+        assert!(
+            unlisted.is_empty(),
+            "with unsafe code or in CLAUDE.md's list, and not both: {unlisted:?}"
+        );
+    }
+
+    /// What a connection, a session or a cached store is told apart by is
+    /// compared, or keyed, field by field: no comparison passes over the
+    /// rest of a type with `..`, or a field added later would be one no
+    /// reuse asks about (HARDENING.md, "A connection describes itself
+    /// completely").
+    #[test]
+    fn what_reuse_compares_names_every_field() {
+        const COMPARE: [&str; 6] = ["same", "serves", "suits", "reaches", "is_for", "write_key"];
+        // Binds the route whole beside its proxy, and compares the whole.
+        const WHOLE: &str = "Route::Net(tcp @ NetRoute { proxy: Some(p), .. })";
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../curl-core/src");
+        let mut files = Vec::new();
+        rust_files(&root, &mut files);
+        let mut seen = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                let Some((_, named)) = line.split_once("fn ") else {
+                    continue;
+                };
+                let name = named.split(['(', '<']).next().unwrap();
+                if !COMPARE.contains(&name) || line.trim_start().starts_with("//") {
+                    continue;
+                }
+                seen += 1;
+                let indent = line.len() - line.trim_start().len();
+                let end = format!("{}}}", " ".repeat(indent));
+                let body = lines[i..].iter().take_while(|l| **l != end);
+                let body: Vec<&str> = body.map(|l| l.trim()).collect();
+                let body = body.join(" ").replace(WHOLE, "");
+                assert!(
+                    !body.contains(".. }"),
+                    "{}:{}: `{name}` passes over fields with `..`",
+                    file.display(),
+                    i + 1
+                );
+            }
+        }
+        assert!(seen > 15, "the comparisons were found: {seen}");
     }
 
     /// Every sabotage entry's text must still be in the tree, once, or the

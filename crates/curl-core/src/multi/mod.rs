@@ -1153,6 +1153,10 @@ impl<H: Host> Multi<H> {
             let now = self.clock.now();
             self.trace_pollset(id, now, gone, ev);
         }
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "an abort leaves the multi dead, and the handle leaves it anyway"
+        )]
         let _ = self.tell_wants(id, Wants::NONE, ev);
         // One waiting may run now, let out before the handle is said to
         // leave (`multi_schedule_pending` in `curl_multi_remove_handle`).
@@ -2906,6 +2910,10 @@ fn wait_for(
             .expect("reserved");
     }
     // A failed poll is a wait that ended.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a failed poll is a wait that ended"
+    )]
     let _ = net.poll(&mut polls, &mut [], wait);
     Ok(())
 }

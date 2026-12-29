@@ -3,6 +3,16 @@
 //! `curl_core::coding::Decoder`. zlib allocates through the Rust allocator,
 //! as C's goes through curl's.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 // The binding: zlib's stream and calls.
 #![allow(unsafe_code)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]

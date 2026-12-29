@@ -3,6 +3,12 @@
 //! not on demand (hold an upload back, send fields curl refuses, go
 //! away, close, fall idle), and that reports what it saw of the client.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![cfg(boringssl)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 

@@ -266,6 +266,10 @@ impl crate::conn::layer::SessionSays for HeldSays {
         {
             // Without memory to hold it, the line is not said, as a line
             // too long for the trace is cut.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a trace line there is no memory for is not said"
+            )]
             let _ = self.lines.try_push(line.into_bytes());
         }
     }

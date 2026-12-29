@@ -9,6 +9,12 @@
 //! the C library parsed it, quoting included, its bytes in the ANSI code
 //! page, or in the Unicode build `wmain`'s UTF-16 in UTF-8.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::process::Command;

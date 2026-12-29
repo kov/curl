@@ -3,6 +3,12 @@
 //! `libcurl.dll` otherwise. A program linked against the import library
 //! loads the DLL by that name.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![cfg(windows)]
 // A test: aborting on a failed allocation is fine.
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]

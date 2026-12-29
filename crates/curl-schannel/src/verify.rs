@@ -404,6 +404,10 @@ fn trust_store(
     }
     let store = TryArc::try_new(store).map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
     // Not kept, it is used for this connection alone.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "out of memory, it is not kept"
+    )]
     let _ = shared.with(KeptStore::default, |k| k.set(identity, now, store.clone()));
     Ok(store)
 }

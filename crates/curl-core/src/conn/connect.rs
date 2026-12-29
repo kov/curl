@@ -1795,7 +1795,7 @@ impl ConnectMachine {
                                     Taken::Waiting(p) => Looked::Pending(p),
                                 }
                             }
-                            other => other,
+                            Looked::Found(answer, found) => Looked::Found(answer, found),
                         };
                         match looked {
                             // Held, though it has no address to try, until
@@ -2523,7 +2523,7 @@ impl ConnectMachine {
                     }
                     Taken::Waiting(p) => Looked::Pending(p),
                 },
-                other => other,
+                Looked::Found(answer, found) => Looked::Found(answer, found),
             };
             match looked {
                 Looked::Found(answer, _) => {

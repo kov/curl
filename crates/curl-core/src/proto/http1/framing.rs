@@ -1050,6 +1050,10 @@ impl<'a> CodingTale<'a> {
     pub(crate) fn retell(&self, step: impl FnMut(CodingStep<'a>)) {
         let mut count = self.before;
         // What it found wrong was raised when it was read.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "what it found wrong was raised when it was read"
+        )]
         let _ = walk_codings(self.list, self.asked, &mut count, step);
     }
 

@@ -24,6 +24,16 @@
 //! easy.set_libraries(SharedLibraries::new(libraries)?);
 //! ```
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![forbid(unsafe_code)]
 
 use curl_core::libraries::{Libraries, Library, Random, Security};

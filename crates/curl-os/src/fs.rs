@@ -1300,6 +1300,10 @@ pub fn stderr_to(to: &impl AsHandle) -> io::Result<()> {
     // SAFETY: `SetStdHandle` takes no pointers to memory; the handle given
     // is open, and is let go of below so that it stays so.
     done(unsafe { SetStdHandle(STD_ERROR_HANDLE, copy.as_raw_handle()) })?;
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the handle is given up, not closed"
+    )]
     let _: wf::HANDLE = copy.into_raw_handle();
     Ok(())
 }

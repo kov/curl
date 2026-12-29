@@ -199,6 +199,10 @@ impl<H: Host> Multi<H> {
         {
             // Draining is best effort: a wake left behind only ends the
             // next wait early.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a wake left behind only ends the next wait early"
+            )]
             let _ = w.drain();
             ready -= 1;
         }

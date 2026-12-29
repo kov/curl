@@ -20,6 +20,20 @@ multiple_unsafe_ops_per_block = "deny"
 # The allocation ban in clippy.toml.
 disallowed_methods = "deny"
 disallowed_macros = "deny"
+# Rules of HARDENING.md a lint can hold, over old code as over new. Each
+# exception is an `expect` with its reason, where it is.
+#
+# A result let go of unsaid ("Foreign errors are typed, not defaulted").
+let_underscore_must_use = "deny"
+# Text cut at a byte that may be inside a character, which aborts.
+string_slice = "deny"
+# An abort that does not say what was thought impossible ("Assert only what
+# this module established").
+unwrap_used = "deny"
+# A drop that never runs: a secret not zeroed, a handle not closed.
+mem_forget = "deny"
+# A last arm that would take a variant added later.
+match_wildcard_for_single_variants = "deny"
 
 [profile.dev]
 panic = "abort"

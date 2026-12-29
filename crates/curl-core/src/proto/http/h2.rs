@@ -286,7 +286,7 @@ impl StreamEnd {
                 error: H2Error::NO_ERROR,
                 reset: false,
             },
-            ended => ended,
+            ended @ StreamEnd::Ended { .. } => ended,
         }
     }
 

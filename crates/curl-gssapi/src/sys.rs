@@ -666,6 +666,7 @@ impl MadeCtx {
     /// The library's pointer, which the context gives up.
     fn into_raw(self) -> *mut GssCtxIdStruct {
         let raw = self.0.as_ptr();
+        #[expect(clippy::mem_forget, reason = "the library has what it held")]
         core::mem::forget(self);
         raw
     }

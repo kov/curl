@@ -5,6 +5,16 @@
 //! Ed25519 for HTTP message signatures (`lib/curl_ed25519.c`), behind
 //! `curl_core::libraries::Ed25519`.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
 
 #[cfg(all(target_os = "macos", feature = "apple-sectrust"))]

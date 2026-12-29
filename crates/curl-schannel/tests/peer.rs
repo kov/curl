@@ -2,6 +2,12 @@
 //! thread speaking TLS through the `openssl` crate on a loopback socket,
 //! the client's transfers through the system's network. Windows only.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![cfg(windows)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 

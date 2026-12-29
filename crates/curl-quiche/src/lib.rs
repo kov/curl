@@ -15,6 +15,16 @@
 //! session's own callbacks (the key log, its trust store) reach the
 //! transfer through it.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![cfg(boringssl)]
 
 mod tls;

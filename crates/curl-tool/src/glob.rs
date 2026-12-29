@@ -80,6 +80,10 @@ impl GlobError {
             return false;
         };
         // Out of memory, the message is lost and the error stays.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "out of memory, the message is lost and the error stays"
+        )]
         let _ = self.try_show(what, text, msgs);
         true
     }

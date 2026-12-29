@@ -3,6 +3,12 @@
 //! OpenSSL backend's session on the BoringSSL quiche runs over. caddy must
 //! be installed; a run without it fails rather than skips.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![cfg(boringssl)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 

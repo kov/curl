@@ -155,6 +155,10 @@ fn emit(bytes: &[u8]) {
     {
         return;
     }
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a failed write has nowhere to be reported"
+    )]
     let _ = crate::stderr::Stderr.write_all(bytes);
 }
 

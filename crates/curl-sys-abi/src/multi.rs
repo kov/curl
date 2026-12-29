@@ -147,6 +147,7 @@ impl ShimMulti {
     /// made with, which its owner gives up.
     fn free(owned: OwnedMulti) {
         let multi = owned.0;
+        #[expect(clippy::mem_forget, reason = "the multi is freed here, by its pointer")]
         std::mem::forget(owned);
         // SAFETY: an owner's pointer is the one the multi was made with,
         // live until this, its one free.

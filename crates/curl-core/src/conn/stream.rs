@@ -315,6 +315,10 @@ impl Stream {
         }
         let mut buf = [0u8; 1024];
         // A failure, or nothing to read, leaves the close as it was.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the close goes on whatever this finds"
+        )]
         let _ = self.socket().recv(&mut buf);
     }
 

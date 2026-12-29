@@ -393,6 +393,10 @@ impl ConnLease {
         let home = std::mem::replace(&mut self.home, Home::Multi);
         let id = self.id;
         // Taken apart, not dropped: it held nothing more.
+        #[expect(
+            clippy::mem_forget,
+            reason = "taken apart, it holds nothing more to drop"
+        )]
         std::mem::forget(self);
         (id, conn, home)
     }

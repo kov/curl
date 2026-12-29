@@ -85,3 +85,27 @@ features: debug-hooks
                 if crate::stdio::close(file).is_err() {
                     return Err(OutOfMemory);
                 }
+
+=== a comparison a connection is reused by passes over a field
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-sys-abi tests::what_reuse_compares_names_every_field
+--- old
+            // Whether the session's bytes are compressed changes nothing
+            // a transfer sends, receives or is told of; C compares it not.
+            compression: _,
+--- new
+            ..
+
+=== a module takes to unsafe code unlisted
+file: crates/curl-os/src/text.rs
+witness: curl-sys-abi tests::unsafe_is_allowed_only_where_the_list_says
+--- old
+impl Mode {
+--- new
+/// Planted.
+#[allow(unsafe_code, clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc)]
+pub unsafe fn first(p: *const u8) -> u8 {
+    unsafe { *p }
+}
+
+impl Mode {

@@ -34,6 +34,10 @@ impl ErrorText {
             None => {
                 let mut text = ErrorText::empty();
                 // A full buffer cuts the text, as C's snprintf would.
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a full buffer cuts the text"
+                )]
                 let _ = fmt::write(&mut text, format_args!("{e}"));
                 text
             }
@@ -56,10 +60,18 @@ impl ErrorText {
             text.len = 0;
             if let Some(said) = winsock_text(code) {
                 // Short enough for the buffer.
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a full buffer cuts the text"
+                )]
                 let _ = fmt::write(&mut text, format_args!("{said}"));
             } else if !text.system_text(code.cast_unsigned()) {
                 // Short enough for the buffer whatever the number; `{:#x}`
                 // is C's `%#x` for all but 0, which the C library names.
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a full buffer cuts the text"
+                )]
                 let _ = fmt::write(
                     &mut text,
                     format_args!("Unknown error {code} ({:#x})", code.cast_unsigned()),
@@ -77,6 +89,10 @@ impl ErrorText {
         let mut text = ErrorText::empty();
         if !text.system_text(code) {
             // Short enough for the buffer whatever the number.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a full buffer cuts the text"
+            )]
             let _ = fmt::write(
                 &mut text,
                 format_args!("Unknown error {code} (0x{code:08x})"),
@@ -95,6 +111,10 @@ impl ErrorText {
         let name = sspi_name(code);
         if code == 0x8009_0326 {
             // Short enough for the buffer.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a full buffer cuts the text"
+            )]
             let _ = fmt::write(
                 &mut text,
                 format_args!(
@@ -108,11 +128,19 @@ impl ErrorText {
         let mut system = ErrorText::empty();
         if system.system_text(code) {
             // Cut to the buffer, as C's snprintf cuts it.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a full buffer cuts the text"
+            )]
             let _ = fmt::write(
                 &mut text,
                 format_args!("{name} (0x{code:08x}) - {}", ansi_text(system.as_bytes())),
             );
         } else {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a full buffer cuts the text"
+            )]
             let _ = fmt::write(&mut text, format_args!("{name} (0x{code:08x})"));
         }
         text
@@ -172,6 +200,10 @@ impl ErrorText {
         // number it does not know gets it from C's fallback.
         if failed && text.len == 0 {
             // Short enough for the buffer whatever the number.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "short enough for the buffer"
+            )]
             let _ = fmt::write(&mut text, format_args!("Unknown error {code}"));
         }
         text.strip_line_end();

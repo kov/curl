@@ -2,6 +2,16 @@
 //! does (`lib/content_encoding.c`), behind `curl_core::coding::Decoder`.
 //! brotli allocates through the system's allocator, as C's does.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 // The binding: brotli's decoder state and calls.
 #![allow(unsafe_code)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]

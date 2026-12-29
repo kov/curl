@@ -923,6 +923,10 @@ impl<H: Host> Announcing<'_, H> {
         if let Some(change) = self.tell.sockets.forget(key) {
             // An abort leaves the multi dead; the socket closes anyway, as
             // C ignores the callback's answer here.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the socket closes anyway, as in C"
+            )]
             let _ = tell(&[change], who, &mut *self.events, &mut self.tell);
         }
     }

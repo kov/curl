@@ -12,6 +12,16 @@
 //! threads, as nothing here looks through them. `curl-core` forbids
 //! unsafe code, so the claims are made here. There are no unsafe blocks
 //! outside the tests.
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;

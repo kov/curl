@@ -1,5 +1,15 @@
 //! The curl command-line tool.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 // One statement in `main` is unsafe, allowed where it stands.
 #![deny(unsafe_code)]
 // Tests may allocate infallibly; the non-test build is still checked.
@@ -64,6 +74,10 @@ fn memory_tracking_init() {
     if let Some(path) = memdebug {
         // A memdump that cannot be created leaves the test to fail on its
         // absence, as in C.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a log that cannot be opened is not kept, as in C"
+        )]
         let _ = track::start_log(std::path::Path::new(&path));
     }
     if let Some(limit) = memlimit_value
@@ -256,6 +270,10 @@ fn list_engines() {
     });
     // C does not look at what its writes return.
     if written.is_ok() {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write is not looked at, as in C"
+        )]
         let _ = out.flush();
     }
 }
@@ -330,6 +348,10 @@ fn version_info() {
         .any(|f| f.name().eq_ignore_ascii_case("debug"))
     {
         // Nowhere to say a failure, as in C.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write has nowhere to be reported"
+        )]
         let _ = curl_os::fs::write_stderr(
             b"WARNING: this libcurl is Debug-enabled, do not use in production\n\n",
         );
@@ -339,6 +361,10 @@ fn version_info() {
     // As C's, whose `printf` results go unchecked: a write that fails ends
     // the listing and nothing else.
     if write_version(&mut out, v).is_ok() {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write is not looked at, as in C"
+        )]
         let _ = out.flush();
     }
 }

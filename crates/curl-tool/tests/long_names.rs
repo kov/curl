@@ -5,6 +5,12 @@
 //! or more with an allocation that cannot fail; C passes its C string to
 //! the system and allocates nothing for it.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::path::{Path, PathBuf};

@@ -6,6 +6,12 @@
 //! failure on the proxy's answer said as C lays it out. Each case runs
 //! in a child process of this binary, its environment set.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 // GNU GSS reads no MIT credentials cache: there only the stub's cases.
 #![cfg(any(feature = "debug-hooks", not(gss_gnu)))]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]

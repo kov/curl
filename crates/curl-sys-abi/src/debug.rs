@@ -73,9 +73,17 @@ impl Source {
                 // SAFETY: a `Source::C` holds a C string, by its
                 // constructor's contract.
                 line.push(unsafe { CStr::from_ptr(file) }.to_bytes());
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the line is cut where it is full"
+                )]
                 let _ = write!(line, ":{n}");
             }
             Source::Rust(at) => {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the line is cut where it is full"
+                )]
                 let _ = write!(line, "{}:{}", at.file(), at.line());
             }
             Source::Internal => {}
@@ -94,6 +102,10 @@ fn log_call(source: Source, kind: &str, build: impl FnOnce(&mut Line) -> fmt::Re
     line.push(b" ");
     source.write(&mut line);
     line.push(b" ");
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the line is cut where it is full"
+    )]
     let _ = build(&mut line);
     line.push(b"\n");
     track::log(&line);
@@ -226,6 +238,10 @@ pub unsafe extern "C" fn curl_dbg_memdebug(logname: *const c_char) {
     // A memdump that cannot be created leaves the test to fail on its
     // absence, as in C.
     #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a log that cannot be opened is not kept, as in C"
+    )]
     let _ = track::start_log(Path::new(
         <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name),
     ));
@@ -233,6 +249,10 @@ pub unsafe extern "C" fn curl_dbg_memdebug(logname: *const c_char) {
     // test fails on the absence.
     #[cfg(windows)]
     if let Ok(name) = core::str::from_utf8(name) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a log that cannot be opened is not kept, as in C"
+        )]
         let _ = track::start_log(Path::new(name));
     }
 }

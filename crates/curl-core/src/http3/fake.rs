@@ -2,7 +2,12 @@
 //! out are scripted, whose packets in are kept, and whose events for each
 //! packet read are scripted, all through a handle the test keeps.
 
-#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    clippy::unwrap_used,
+    clippy::string_slice
+)]
 
 use curl_alloc::Lock;
 use std::collections::VecDeque;

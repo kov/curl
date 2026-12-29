@@ -9,6 +9,17 @@
 //! C's build for it does; each module says what it needs of the
 //! platform. A socket is named by [`socket`]'s names, the same on each.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
+
 /// Whether this is Windows' Unicode build, as C's with `ENABLE_UNICODE`
 /// (`UNICODE`): the command line, the program's path and the names of
 /// files are UTF-8, converted to and from the UTF-16 of the system's

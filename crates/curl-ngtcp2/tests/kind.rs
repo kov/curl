@@ -2,6 +2,12 @@
 //! before anything of it is read, as the context set up and as the
 //! connection is made: never cast to the crypto's own objects.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::ptr::NonNull;

@@ -2,6 +2,12 @@
 //! starts with certificates it makes, on a port it finds free. caddy must
 //! be installed; a run without it fails rather than skips.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::cell::RefCell;

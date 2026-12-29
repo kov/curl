@@ -2406,6 +2406,10 @@ impl Global<'_> {
                 // C's 64-byte buffer: what does not fit is cut.
                 let mut buffer = [0u8; 63];
                 let mut w = &mut buffer[..];
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "what does not fit is cut, as in C's buffer"
+                )]
                 let _ = std::io::Write::write_all(&mut w, if on { b"+" } else { b"-" })
                     .and_then(|()| std::io::Write::write_all(&mut w, name))
                     .and_then(|()| std::io::Write::write_all(&mut w, b",-lib-ids"));

@@ -3,6 +3,16 @@
 //! `curl_core::coding::Decoder`. zstd allocates through the system's
 //! allocator, as C's does built without `ZSTD_STATIC_LINKING_ONLY`.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 // The binding: zstd's stream and calls.
 #![allow(unsafe_code)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]

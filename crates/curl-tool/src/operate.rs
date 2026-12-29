@@ -3839,6 +3839,10 @@ fn finish(
             // The bar's line ends once the transfer does.
             if bar.is_some_and(Bar::shown) {
                 // Nowhere to report a failed write, as in C.
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a failed write has nowhere to be reported"
+                )]
                 let _ = std::io::Write::write_all(&mut crate::stderr::Stderr, b"\n");
             }
             let mut stream = out.stream();

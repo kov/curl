@@ -21,6 +21,16 @@
 //! callback that tells outside a call is a broken assumption of these,
 //! and stops the process.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![allow(unsafe_code)]
 
 mod sys;

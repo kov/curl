@@ -33,6 +33,10 @@ pub(crate) fn show(topic: Option<&[u8]>, columns: usize) {
             match crate::options::help_search(topic) {
                 Some(search) => crate::hugehelp::show_option(search.start(), search.end),
                 None => {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "a failed write has nowhere to be reported"
+                    )]
                     let _ = crate::stderr::Stderr
                         .write_all(b"Incorrect option name to show help for, see curl -h\n");
                 }
@@ -155,6 +159,10 @@ impl Out {
     }
 
     fn flush(&mut self) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write is not looked at, as in C"
+        )]
         let _ = crate::stdout::Printed.write_all(&self.buf[..self.len]);
         self.len = 0;
     }

@@ -203,6 +203,10 @@ impl<S: Sink> Stdio<S> {
         let took = self.fwrite_held(data, fresh);
         if self.buf.as_ref().is_some_and(|buf| buf.layout.temporary) {
             // A failure is the stream's, for `ferror`, and not the count's.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a failure is the stream's, for `ferror`"
+            )]
             let _ = self.write_held();
         }
         took
@@ -355,6 +359,10 @@ impl<S: Sink> Drop for Stdio<S> {
     /// What is held is written at the end, as `fclose` and `exit` do; a
     /// failure then is for whoever flushed or closed first to report.
     fn drop(&mut self) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failure is for whoever flushed or closed first to report"
+        )]
         let _ = self.flush();
     }
 }

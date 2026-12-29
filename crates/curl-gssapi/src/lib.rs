@@ -10,6 +10,16 @@
 //! for the credentials and the steps whenever `CURL_STUB_GSS_CREDS` is
 //! set, as in C's debug build.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
 
 mod describe;

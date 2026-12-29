@@ -7,6 +7,12 @@
 //! The tracker's limit is process-wide, so this is its own test binary
 //! without the libtest harness.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::time::Duration;

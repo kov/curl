@@ -1047,6 +1047,10 @@ impl Stream {
             return true;
         }
         // Unchecked, as in C: a failure shows in the truncation.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failure shows in the truncation"
+        )]
         let _ = file.flush();
         note_thrown_away(self.msgs, self.bytes);
         // The debug test build fails it on request.

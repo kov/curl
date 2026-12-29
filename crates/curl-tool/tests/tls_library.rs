@@ -6,6 +6,12 @@
 //! written, but for what its fork lacks: LibreSSL the signature
 //! algorithms, and BoringSSL the TLS 1.3 suites and the stapled status.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::path::PathBuf;

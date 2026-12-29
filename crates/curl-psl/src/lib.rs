@@ -2,6 +2,16 @@
 //! (`psl_latest`) and the one built into the library (`psl_builtin`). When
 //! each is loaded and how long kept is the core's (`curl_core::psl`).
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![allow(unsafe_code)]
 
 use core::ffi::{c_char, c_int};

@@ -3,6 +3,16 @@
 //! CMake finds and checks them. Build scripts only: aborting on a failed
 //! allocation is fine here.
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::path::{Path, PathBuf};
@@ -276,8 +286,8 @@ fn hashed_certificates(dir: &str) -> bool {
         let name = name.to_string_lossy();
         name.len() == 10
             && name.ends_with(".0")
-            && name[..8]
-                .bytes()
+            && name.as_bytes()[..8]
+                .iter()
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
 }

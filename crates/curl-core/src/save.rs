@@ -124,6 +124,10 @@ impl Replacing {
             To::Beside { file, temp, target } => {
                 let renamed = write_text(file, text).and_then(|()| Ok(fs::rename(&temp, &target)?));
                 if renamed.is_err() {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "the failure that matters is the one returned"
+                    )]
                     let _ = fs::remove(&temp);
                 }
                 renamed
@@ -167,6 +171,10 @@ fn make_temp(temp: &CStr, was: &std::fs::Metadata) -> Result<File, SaveError> {
     let new = match file.metadata() {
         Ok(new) => new,
         Err(e) => {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the failure that matters is the one returned"
+            )]
             let _ = fs::remove(temp);
             return Err(e.into());
         }

@@ -79,6 +79,10 @@ pub(crate) fn setup<G: Gnutls>(
     let lists = populate(lib, identity, creds, io)?;
     if criteria && let Some(shared) = shared {
         // Out of memory, they are not kept, as C goes on without.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "out of memory, they are not kept"
+        )]
         let _ = keep(shared, identity, creds, made);
     }
     Ok(lists)

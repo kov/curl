@@ -414,6 +414,10 @@ impl To {
     }
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a failed write has nowhere to be reported"
+)]
 fn write_to(format: &[u8], facts: &Facts<'_>, stdout: &mut dyn Write, stderr: &mut dyn Write) {
     let mut to = To::Stdout;
     pieces(format, |piece| {

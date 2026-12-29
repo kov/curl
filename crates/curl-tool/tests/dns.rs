@@ -1,4 +1,10 @@
 //! Names resolved by c-ares, against a DNS server of the test's own.
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![cfg(not(feature = "threaded-resolver"))]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 

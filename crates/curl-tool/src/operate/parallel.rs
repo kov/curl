@@ -709,6 +709,10 @@ impl Meter {
     ) {
         // Nowhere to report a failed write, as in C.
         if !std::mem::replace(&mut self.header, true) {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a failed write has nowhere to be reported"
+            )]
             let _ = out
                 .write_all(b"DL% UL%  Dled  Uled  Xfers  Live Total     Current  Left    Speed\n");
         }
@@ -721,6 +725,10 @@ impl Meter {
         self.stamp = Some(line.now);
         let mut buf = [0u8; 128];
         let len = self.line(&mut buf, counted, line);
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write has nowhere to be reported"
+        )]
         let _ = out.write_all(&buf[..len]);
     }
 
@@ -795,6 +803,10 @@ impl Meter {
         };
         let spent = time(spent);
         let mut cursor = std::io::Cursor::new(buf);
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the line fits its buffer, or is cut"
+        )]
         let _ = write!(
             cursor,
             "\r{:<3} {:<3} {} {} {:5} {:5}  {} {} {} {} {:>5}",
@@ -868,6 +880,10 @@ impl std::fmt::Display for Percent {
         };
         let mut buf = [0u8; 24];
         let mut cursor = std::io::Cursor::new(&mut buf[..]);
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the number fits its buffer, or is cut"
+        )]
         let _ = write!(cursor, "{p:3}");
         let len = usize::try_from(cursor.position()).map_or(3, |n| n.min(3));
         f.pad(std::str::from_utf8(&buf[..len]).expect("digits"))

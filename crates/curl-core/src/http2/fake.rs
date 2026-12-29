@@ -46,7 +46,12 @@
 //!   GOAWAY of itself and, once that went, wants nothing more, as
 //!   nghttp2's `nghttp2_session_terminate_session` has it.
 
-#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    clippy::unwrap_used,
+    clippy::string_slice
+)]
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;

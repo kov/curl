@@ -45,7 +45,7 @@ fn main() {
         number(&header, "LIBCURL_VERSION_PATCH"),
         string(&header, "LIBCURL_TIMESTAMP"),
     );
-    let dest = Path::new(&env::var("OUT_DIR").unwrap()).join("curlver.rs");
+    let dest = Path::new(&env::var("OUT_DIR").expect("cargo sets it")).join("curlver.rs");
     fs::write(dest, out).expect("write curlver.rs");
     // The LDAP protocols are built where the LDAP crate links its
     // library, by the same check, and on Windows, whose WinLDAP is the

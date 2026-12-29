@@ -121,6 +121,10 @@ impl KeyLog {
         // Each line whole, as C's line buffering writes it; a failed
         // write is not said, as `fputs`'s is not.
         // The file is open as text (`FOPEN_APPENDTEXT`).
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write is not said, as in C"
+        )]
         let _ = curl_os::fs::write_all_as_c(&open.file, curl_os::text::Mode::TEXT, &buf[..len]);
         true
     }

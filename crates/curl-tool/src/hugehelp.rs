@@ -42,6 +42,10 @@ fn inflate(each: &mut dyn FnMut(&[u8]) -> bool) {
         return;
     };
     // Nothing is said of a failure, as in C.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "nothing is said of a failure, as in C"
+    )]
     let _ = gzip.decode(GZIPPED, &mut Pieces(each));
 }
 
@@ -140,6 +144,10 @@ pub(crate) fn show_option(arg: &[u8], end: &[u8]) {
     let mut stdout = crate::stdout::Printed;
     inflate(&mut |piece| {
         scan.scan(piece, &mut |shown| {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a failed write is not looked at, as in C"
+            )]
             let _ = stdout.write_all(shown);
         })
     });

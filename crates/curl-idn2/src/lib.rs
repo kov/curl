@@ -7,6 +7,16 @@
 //! the `libidn2` feature asks for libidn2 there. The build script makes
 //! the choice (cfg `win_idn`, `apple_idn`, or neither for libidn2).
 
+// Tests may; the build without them is what these hold.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::mem_forget,
+        clippy::string_slice,
+        clippy::unwrap_used
+    )
+)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
 
 use core::ffi::CStr;

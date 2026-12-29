@@ -86,6 +86,10 @@ impl Bar {
         let mut state = self.0.lock().expect("no panic holds it");
         let drawn = state.draw(now, Instant::now(), width());
         // A failed write has nowhere to be reported, as in C.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write has nowhere to be reported"
+        )]
         let _ = out.write_all(drawn.bytes()).and_then(|()| out.flush());
         drawn.whole
     }

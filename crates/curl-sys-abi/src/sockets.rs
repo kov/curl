@@ -474,7 +474,7 @@ impl PrereqHandler for Adapter {
                     remote.ip(to.ip());
                     remote_port = c_int::from(to.port());
                 }
-                unix => remote.bytes(unix.unix_path().unwrap_or_default()),
+                unix @ Remote::Unix(_) => remote.bytes(unix.unix_path().unwrap_or_default()),
             }
             if let (Remote::Inet(_), Some(from)) = (&ends.remote, ends.local) {
                 local.ip(from.ip());

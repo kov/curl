@@ -8,6 +8,12 @@
 //! there is the tool reading `CURL_MEMLIMIT`, which happens after the
 //! memdump is opened, as C's tool reads it with a tracked `curl_getenv`.
 
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::path::Path;

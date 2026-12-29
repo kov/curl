@@ -1,4 +1,10 @@
 //! The threaded resolver's build, against C's (`build/c-threaded`).
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::mem_forget,
+    clippy::string_slice,
+    clippy::unwrap_used
+)]
 #![cfg(feature = "threaded-resolver")]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 

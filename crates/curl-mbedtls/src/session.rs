@@ -72,6 +72,10 @@ pub(crate) struct Session<G: Mbedtls> {
     offered: PeerUntil,
     /// The library took a session to resume.
     resumes: bool,
+    /// The application set the configuration up too, and may have put a
+    /// verify callback of its own in the place of ours, or had no peer
+    /// verified.
+    set_up: bool,
 }
 
 impl<G: Mbedtls> Session<G> {
@@ -106,6 +110,7 @@ impl<G: Mbedtls> Session<G> {
             seen: PeerUntil::UNSEEN,
             offered: PeerUntil::UNSEEN,
             resumes: false,
+            set_up: false,
         })
     }
 
@@ -462,6 +467,7 @@ impl<G: Mbedtls> Session<G> {
         }
         // The application's turn at the configuration (`ssl_fsslctx`).
         if io.configures_context() {
+            self.set_up = true;
             io.configure_context(self.conn().configured())?;
         }
         Ok(())
@@ -563,14 +569,25 @@ impl<G: Mbedtls> Session<G> {
         // callback keeping the name's failure where the host is checked.
         let name = PeerName::by_handshake(io);
         // The library does not say whether it resumed: a handshake that did
-        // not has its verify callback see the peer's certificate. Where the
-        // application put a callback of its own in its place, the library
-        // is asked for it, which keeps it (`csrc/layout.c`); not of a
-        // session offered, whose own certificate that may be.
-        if !self.resumes && self.seen == PeerUntil::UNSEEN {
+        // not has our verify callback see the peer's certificates, unless
+        // the application's own setup kept it from being called. The
+        // library is then asked for them, which keeps them
+        // (`csrc/layout.c`). Where a session was offered they may be that
+        // one's or new: both ends are kept to, the sooner of them.
+        if self.set_up && self.seen == PeerUntil::UNSEEN {
             let conn = self.conn.as_ref().expect("made at the first step");
-            if let Some(der) = conn.peer_cert() {
-                self.seen = self.seen.and_cert(der);
+            let chain = conn
+                .peer_chain()
+                .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
+            // An empty one shows nothing of the peer.
+            let until = chain
+                .iter()
+                .filter(|der| !der.is_empty())
+                .fold(PeerUntil::UNSEEN, |until, der| until.and_cert(der));
+            if self.resumes {
+                self.offered = self.offered.and(until);
+            } else {
+                self.seen = until;
             }
         }
         let seen = self.seen != PeerUntil::UNSEEN;

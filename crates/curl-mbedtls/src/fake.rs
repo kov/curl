@@ -493,6 +493,15 @@ impl library::Conn for FakeConn {
         self.w().peer
     }
 
+    fn peer_chain(&self) -> Result<Vec<&[u8]>, OutOfMemory> {
+        let w = self.w();
+        Ok(if w.peer.is_some() {
+            w.chain.clone()
+        } else {
+            Vec::new()
+        })
+    }
+
     fn saved(&mut self) -> Result<Saved, OutOfMemory> {
         let mut w = self.w();
         w.calls.push("saved".into());

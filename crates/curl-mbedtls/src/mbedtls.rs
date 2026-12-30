@@ -194,6 +194,24 @@ unsafe fn raw<'a>(crt: *const Opaque) -> &'a [u8] {
     unsafe { core::slice::from_raw_parts(p, len) }
 }
 
+/// The DER of `crt` and of those after it in its chain, at most `most`;
+/// none of a null one.
+///
+/// # Safety
+/// `crt` is null or a live certificate, its chain alive as long as `'a`.
+unsafe fn ders<'a>(crt: *const Opaque, most: usize) -> Result<Vec<&'a [u8]>, OutOfMemory> {
+    let mut ders = Vec::new();
+    let mut cur = crt;
+    while !cur.is_null() && ders.len() < most {
+        // SAFETY: a certificate of the chain, as the caller says.
+        let der = unsafe { raw(cur) };
+        ders.try_push(der)?;
+        // SAFETY: as above; the next of the chain, or null.
+        cur = unsafe { get::<*const Opaque>(cur, Field::CrtNext) };
+    }
+    Ok(ders)
+}
+
 /// The library's random numbers (C's `rng_context_t`): entropy and the
 /// CTR-DRBG seeded from it. Each connection's objects hold it, and with
 /// it the library's PSA crypto.
@@ -592,16 +610,8 @@ impl Chain for Crt {
     }
 
     fn ders(&self, most: usize) -> Result<Vec<&[u8]>, OutOfMemory> {
-        let mut ders = Vec::new();
-        let mut cur: *const Opaque = self.0.as_ptr();
-        while !cur.is_null() && ders.len() < most {
-            // SAFETY: a certificate of the chain, alive for the callback.
-            let der = unsafe { raw(cur) };
-            ders.try_push(der)?;
-            // SAFETY: as above; the next of the chain, or null.
-            cur = unsafe { get::<*const Opaque>(cur, Field::CrtNext) };
-        }
-        Ok(ders)
+        // SAFETY: the chain, alive for the callback.
+        unsafe { ders(self.0.as_ptr(), most) }
     }
 }
 
@@ -931,6 +941,13 @@ impl library::Conn for Conn {
         // SAFETY: as above.
         let der = unsafe { raw(crt) };
         (!der.is_empty()).then_some(der)
+    }
+
+    fn peer_chain(&self) -> Result<Vec<&[u8]>, OutOfMemory> {
+        // SAFETY: the context; the certificate is its own, or null.
+        let crt = unsafe { sys::mbedtls_ssl_get_peer_cert(self.ssl()) };
+        // SAFETY: a chain of the context's, kept until it goes.
+        unsafe { ders(crt.cast(), usize::MAX) }
     }
 
     fn saved(&mut self) -> Result<Saved, OutOfMemory> {

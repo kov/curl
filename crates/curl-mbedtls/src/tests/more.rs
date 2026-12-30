@@ -340,36 +340,95 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
 }
 
 /// The application may put a verify callback of its own in the place of
-/// ours (`CURLOPT_SSL_CTX_FUNCTION`): the peer's certificate is then the
-/// one the library kept, and the peer verified as the library says.
+/// ours (`CURLOPT_SSL_CTX_FUNCTION`). The peer's certificates are then
+/// those the library kept, and a session kept is good no longer than the
+/// first of them to end, nor than the peer of one offered to resume, as
+/// the library does not say whether the server took it.
 #[test]
 fn a_peer_the_application_s_own_callback_saw_has_shown_its_certificate() {
-    let lib = Fake::new(World {
-        unseen: true,
-        ..World::default()
-    });
-    let id = plain();
-    let (mut kept, wire) = (Kept::new(), Wire::default());
-    let mut s = session(lib, &id, Alpn::None);
-    let r = TlsIo::testing(&id, HOST, &mut kept, &wire, |io| {
-        s.handshake(io).map(|shaken| shaken.as_handshake())
-    });
-    assert_eq!(r, Ok(Handshake::Done));
+    // `LEAF`, good until two minutes past the fixture's time.
+    let soon: &'static [u8] = {
+        let at = crate::fake::LEAF
+            .windows(13)
+            .position(|w| w == b"491231235959Z")
+            .unwrap();
+        let mut der = crate::fake::LEAF.to_vec();
+        der[at..at + 13].copy_from_slice(b"700101000200Z");
+        der.leak()
+    };
+    let kept_until = |chain: Vec<&'static [u8]>, given: Option<PeerUntil>| {
+        let lib = Fake::new(World {
+            unseen: true,
+            version: sys::MBEDTLS_SSL_VERSION_TLS1_2,
+            chain,
+            ..World::default()
+        });
+        let id = TlsIdentity::for_tests(
+            true,
+            true,
+            TlsOptions::NONE,
+            CaDefaults::NONE,
+            curl_core::tls::TlsOrigin::First,
+        );
+        let id = id.with_context_for_tests(curl_core::handler::SetupKey::new(1));
+        let id = TryArc::try_new(id).unwrap();
+        let (mut kept, wire) = (Kept::new(), Wire::default());
+        kept.context = Some(curl_core::tls::ContextHandler::default());
+        let given = given.map(|until| {
+            TlsTicket::new(b"given".to_vec(), 0x0303, None, 0, Expiry::NotSaid)
+                .with_peer_until(until)
+        });
+        let mut s = session(lib, &id, Alpn::None);
+        let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, given, |io| {
+            s.handshake(io).map(|shaken| shaken.as_handshake())
+        });
+        assert_eq!(r, Ok(Handshake::Done));
+        TlsIo::testing(&id, HOST, &mut kept, &wire, |io| io.take_session()).map(|t| t.valid_until())
+    };
+    let leaf = crate::fake::LEAF;
+    let at = |text: &[u8]| Some(PeerUntil::UNSEEN.and_not_after(0x17, text));
+    assert_eq!(kept_until(vec![soon], None), Some(120), "the leaf's");
+    assert_eq!(kept_until(vec![leaf, soon], None), Some(120), "its CA's");
+    assert_eq!(
+        kept_until(vec![b"none"], None),
+        None,
+        "one that does not read"
+    );
+    let (sooner, later) = (at(b"700101000100Z"), at(b"700101000300Z"));
+    assert_eq!(
+        kept_until(vec![soon], sooner),
+        Some(60),
+        "the one offered's"
+    );
+    assert_eq!(kept_until(vec![soon], later), Some(120), "the new one's");
+    let imported = Some(PeerUntil::UNSEEN);
+    assert_eq!(kept_until(vec![soon], imported), Some(120), "none known");
 }
 
 /// A peer whose certificate no callback saw is taken only where a session
 /// was offered to resume, which is what a handshake that shows none did.
+/// One the library kept with nothing in it is none.
 #[test]
 fn a_peer_whose_certificate_is_not_seen_resumed_a_session() {
-    let ends = |given: bool, resume: Resume| {
+    let ends = |given: bool, resume: Resume, peer: Option<&'static [u8]>| {
         let lib = Fake::new(World {
             unseen: true,
-            peer: None,
+            peer,
+            chain: peer.into_iter().collect(),
             resume,
             ..World::default()
         });
-        let id = plain();
+        let id = TlsIdentity::for_tests(
+            true,
+            true,
+            TlsOptions::NONE,
+            CaDefaults::NONE,
+            curl_core::tls::TlsOrigin::First,
+        );
+        let id = id.with_context_for_tests(curl_core::handler::SetupKey::new(1));
+        let id = TryArc::try_new(id).unwrap();
         let (mut kept, wire) = (Kept::new(), Wire::default());
+        kept.context = Some(curl_core::tls::ContextHandler::default());
         let given =
             given.then(|| TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, Expiry::NotSaid));
         let mut s = session(lib, &id, Alpn::None);
@@ -377,8 +436,12 @@ fn a_peer_whose_certificate_is_not_seen_resumed_a_session() {
             s.handshake(io).map(|shaken| shaken.as_handshake())
         })
     };
-    assert_eq!(ends(true, Resume::Done), Ok(Handshake::Done));
     let failed = Err(ErrorKind::PeerFailedVerification);
-    assert_eq!(ends(false, Resume::Done), failed, "none offered");
-    assert_eq!(ends(true, Resume::Set(-1)), failed, "one not taken");
+    for peer in [None, Some(&b""[..])] {
+        assert_eq!(ends(true, Resume::Done, peer), Ok(Handshake::Done));
+        assert_eq!(ends(false, Resume::Done, peer), failed, "none offered");
+        assert_eq!(ends(true, Resume::Set(-1), peer), failed, "one not taken");
+    }
+    let shown = ends(false, Resume::Done, Some(crate::fake::LEAF));
+    assert_eq!(shown, Ok(Handshake::Done), "a certificate");
 }

@@ -3893,10 +3893,13 @@ Rustls, SSPI, wolfSSL for a name with the chain verified), and which the peer-na
 `Checked::new` fails closed (`internal: the peer's name was not checked`) on a name not asked
 for where the host is to be checked, unless the residuals say the backend checks the name only
 with the chain. Two more tokens say what the handshake had of the peer. A `PeerEvidence` is its
-certificate, as the library gives it (`leaf`; mbedTLS's as its verify callback saw it, or as
-the library kept it where the application put its own callback there), or the
-word that the session offered was resumed (`resumed`: OpenSSL, and mbedTLS where no certificate
-was seen); with neither, the check fails where the peer or its name is to be verified. A
+certificate, as the library gives it (`leaf`; mbedTLS's as our verify callback saw it, or, where
+the application's own setup kept that from being called, as the library kept it), or the word that
+the session offered was resumed (`resumed`: OpenSSL, and mbedTLS where one was offered and our
+callback saw no certificate); with neither, the check fails where the peer or its name is to be
+verified. Whether it resumed, mbedTLS does not say: where one was offered and our callback saw none
+after an application's setup, a session kept is good until the sooner of the offered one's end and
+the certificates'. A
 `StatusProof` is the stapled status found good, made only from the library's one value for good
 (`of`) or from SecTrust's trust where it was told to require a positive answer and the peer
 stapled a response (`by_sectrust`; SecTrust asks the issuer in place of a response it cannot

@@ -148,6 +148,21 @@ witness: curl-mbedtls tests::more::a_peer_whose_certificate_is_not_seen_resumed_
 file: crates/curl-mbedtls/src/session.rs
 witness: curl-mbedtls tests::more::a_peer_the_application_s_own_callback_saw_has_shown_its_certificate
 --- old
-        if !self.resumes && self.seen == PeerUntil::UNSEEN {
+        if self.set_up && self.seen == PeerUntil::UNSEEN {
 --- new
         if false {
+
+=== a session kept outlives a certificate only the application's own callback saw
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::more::a_peer_the_application_s_own_callback_saw_has_shown_its_certificate
+--- old
+                self.offered = self.offered.and(until);
+--- new
+                let _ = until;
+
+=== an empty certificate the library kept is taken for the peer's
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::more::a_peer_whose_certificate_is_not_seen_resumed_a_session
+--- old
+                .filter(|der| !der.is_empty())
+--- new

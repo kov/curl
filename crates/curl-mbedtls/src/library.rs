@@ -247,6 +247,9 @@ pub(crate) trait Conn: Send {
     /// The DER of the peer's certificate (`mbedtls_ssl_get_peer_cert`'s
     /// `raw`), none if it has none or it is empty.
     fn peer_cert(&self) -> Option<&[u8]>;
+    /// The DER of the same and of those the peer sent after it, none if it
+    /// has none.
+    fn peer_chain(&self) -> Result<Vec<&[u8]>, OutOfMemory>;
     /// The session to resume, saved.
     fn saved(&mut self) -> Result<Saved, OutOfMemory>;
     /// `mbedtls_ssl_get_bytes_avail` is not 0.

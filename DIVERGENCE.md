@@ -832,6 +832,21 @@ so: weaknesses kept because C has them.
   `a_protected_control_connection_says_its_goodbye_as_the_multi_closes`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+## Transfers C fails for the TLS they asked off
+
+- **An `ftps://` transfer that asks for `CCC` goes on in clear.** `CURLOPT_FTP_SSL_CCC` takes
+  the TLS off the control connection after the login, as the application asked. C, since 8.21.0,
+  then fails the transfer: the check that a TLS scheme's connection is still over TLS
+  (`Curl_cfchain_connect`, `lib/connect.c`) does not allow for `CCC`, and says "transfer
+  requires SSL, but not connected via SSL". Here the transfer goes on, the data connection still
+  protected (`PROT P`), and the cleared connection serves later only a transfer that asks for
+  the same `CCC`. An `ftp://` URL upgraded by `CURLOPT_USE_SSL` is cleared in C as here.
+  Measured 2026-12-30 with `curl --ftp-ssl-ccc`, a download and an upload: C exits
+  2 after `PWD` (a release build, 8.24.0-DEV) or aborts at the check's assertion (a debug build,
+  8.25.0-DEV), and here both transfers complete. Pinned by
+  `an_ftps_connection_ccc_cleared_serves_no_transfer_that_keeps_its_tls`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+
 ## Calls C makes of a TLS library after its fatal error
 
 - **No TLS session is said goodbye after a read or write of its records failed fatally.** Once

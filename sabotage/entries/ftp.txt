@@ -305,6 +305,14 @@ witness: curl-core proto::ftp::tests::an_active_protected_data_connection_waits_
         if self.data.open().is_some_and(DataConn::listens) {
             self.check_ctrl(cx, pc, carrier)?;
 
+=== a connection CCC cleared serves a transfer that keeps its TLS
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::ftp::tests::an_ftps_connection_ccc_cleared_serves_no_transfer_that_keeps_its_tls
+--- old
+            & (*ccc == want.ccc))
+--- new
+            & (*ccc == want.ccc || true))
+
 === the wait for TLS to end after CCC stalls the multi
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_ccc_s_shutdown_stalls_no_other_transfer

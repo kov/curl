@@ -3085,6 +3085,72 @@ impl ReachedTls {
     }
 }
 
+/// An `ftps://` transfer that asked for `CCC` goes on in clear to its
+/// end, where C fails it for want of TLS (`Curl_cfchain_connect`):
+/// DIVERGENCE.md. Its connection, kept, is then in the clear, and serves
+/// no `ftps://` transfer that did not ask for that: such a one connects
+/// anew and never leaves its TLS.
+#[test]
+fn an_ftps_connection_ccc_cleared_serves_no_transfer_that_keeps_its_tls() {
+    use crate::tls::fake::{self, CLOSE, FakeTls, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let login = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+    ];
+    let rest: [&[u8]; 5] = [
+        b"257 \"/\" is it\r\n",
+        b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+        b"200 binary\r\n",
+        b"213 5\r\n",
+        b"150 here\r\n226 done\r\n",
+    ];
+    let mut cleared = login.to_vec();
+    cleared.push([tls(b"200 CCC\r\n"), CLOSE.to_vec()].concat());
+    cleared.extend(rest.iter().map(|r| r.to_vec()));
+    let mut kept = login.to_vec();
+    kept.extend(rest.iter().map(|r| tls(r)));
+    let conversation = |replies: &[Vec<u8>], close| {
+        let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+        Conversation::replies(&replies, close).per_send()
+    };
+    let (cleared, kept) = (conversation(&cleared, false), conversation(&kept, false));
+    let files = [b"hello", b"world"].map(|f| conversation(&[WELCOME.to_vec(), tls(f)], true));
+    let (mut m, _, _) = clocked(&[&cleared, &kept], &[&files[0], &files[1]]);
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::new().unwrap()));
+    let mut get = |ccc: Ccc| {
+        let libraries = SharedLibraries::new(Libraries {
+            tls: Some(Library::Static(backend)),
+            ..Libraries::NONE
+        })
+        .unwrap();
+        let url = "ftps://127.0.0.1:PORT/f";
+        let (id, body, text) = added_with(&mut m, url, Some(libraries), |o| {
+            o.line.make_mut().unwrap().ftp.ssl_ccc = ccc;
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        assert_eq!(result, Ok(()), "{}", text.text());
+        body.0.lock().unwrap().clone()
+    };
+    assert_eq!(get(Ccc::Passive), b"hello");
+    let sent = fake::read_client(&cleared.received()).unwrap();
+    assert!(after_ccc(&sent).starts_with("CCC\r\nPWD\r\n"));
+    assert_eq!(get(Ccc::None), b"world");
+    assert_eq!(
+        fake::read_client(&cleared.received()).unwrap(),
+        sent,
+        "nothing more in clear"
+    );
+    let sent = fake::read_client(&kept.received()).unwrap();
+    let sent = String::from_utf8_lossy(&sent);
+    assert!(sent.contains("USER "), "{sent}");
+    assert!(!sent.contains("CCC"), "{sent}");
+}
+
 /// Once `CCC` took the control connection's TLS off, its objects went
 /// with it: a handler reaches none as the login goes on in clear, as C's
 /// finds no TLS filter left (`Curl_ssl_cfilter_remove`), though it

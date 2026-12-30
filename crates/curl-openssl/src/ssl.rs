@@ -20,7 +20,7 @@ use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
     Alpn, CaDefaults, Checked, Chosen, Deferred, DriveCall, Expiry, Farewell, FreshQuicTls,
     Goodbye, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls, RecordWait,
-    RecvFailed, SendFailed, ShakeWait, Shaken, SharedKeyLog, Shook, SystemStore, TlsBackend, TlsCx,
+    RecvFailed, SendFailed, Shaken, SharedKeyLog, Shook, SystemStore, TlsBackend, TlsCx,
     TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared,
     TlsSupport, TlsTicket, TlsWait,
 };
@@ -1259,7 +1259,7 @@ impl Session {
                 // handshake goes on once the application unpauses it.
                 io.trace(format_args!("SSL_connect() -> want retry_verify"));
                 io.pause_recv();
-                return Ok(Shook::Waits(ShakeWait::Application));
+                return Ok(Shook::Waits(curl_core::tls::ShakeWait::Application));
             }
             _ => {}
         }

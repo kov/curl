@@ -71,8 +71,8 @@ pub(crate) struct Plan {
 }
 
 /// A receive held for the peer, to give it a gap of its choosing: once
-/// the peer arms it (`arm`), the first receive that gets data goes
-/// through, and the one after it waits until the peer has sent what it
+/// the peer arms it (`arm`), the receives that get its next record go
+/// through, and the one after them waits until the peer has sent what it
 /// sends meanwhile (`await_held`, `sent`), then says it would block. What
 /// the peer sent is there for the try after: whatever reads twice in a
 /// row finds nothing the first time and the peer's bytes the second.
@@ -88,17 +88,21 @@ pub(crate) struct Hold {
 enum HoldStep {
     #[default]
     Idle,
-    Armed,
+    /// The receives still to get data before the one held.
+    Armed(u8),
     Read,
     Held,
     Sent,
 }
 
 impl Hold {
-    /// The peer's: the data it sends next is the receive the hold
-    /// follows.
+    /// The peer's: the record it sends next is what the hold follows.
+    /// BoringSSL, and LibreSSL in TLS 1.3, read nothing ahead, and so take
+    /// a record in two receives, its head and what follows; the others
+    /// take it in one.
     pub(crate) fn arm(&self) {
-        self.set(HoldStep::Armed);
+        let receives = if cfg!(any(boringssl, libressl)) { 2 } else { 1 };
+        self.set(HoldStep::Armed(receives));
     }
 
     /// The peer's: waits for the receive after its data to be held.
@@ -129,10 +133,13 @@ impl Hold {
     fn recv(&self, recv: impl FnOnce() -> io::Result<Recv>) -> io::Result<Recv> {
         let step = *self.step.lock().unwrap();
         match step {
-            HoldStep::Armed => {
+            HoldStep::Armed(left) => {
                 let got = recv();
                 if matches!(got, Ok(Recv::Data(_))) {
-                    self.set(HoldStep::Read);
+                    self.set(match left {
+                        0 | 1 => HoldStep::Read,
+                        _ => HoldStep::Armed(left - 1),
+                    });
                 }
                 got
             }

@@ -1465,15 +1465,16 @@ fn bytes_past_a_body_are_not_the_next_transfer_s() {
 /// kept store is not loaded again (1); the session cache's slots, the
 /// slot's copy of the key and its list of sessions, there already (3);
 /// the multi's receive buffer, lent to the first's reads and kept (1);
-/// and one ticket's DER of the two, as a resumed session is given one;
+/// and one ticket's DER of the two, as OpenSSL gives a resumed session
+/// one, where AWS-LC and BoringSSL give it two as they do the first;
 /// two more are not yet itemised. Pinned at what the two make, the same
-/// on every leg: a count that may fall short leaves an extra allocation
+/// on every leg but for that ticket: a count that may fall short leaves an extra allocation
 /// in the resumed GET unseen. Its TLS layer is the first's: the identity, the session's box and the
 /// host name's copy, the layer, the cell its session's objects are
 /// published in, and the stack's box and list, the
 /// handshake's marker, the host name ended by a zero byte for SNI and the
 /// key its sessions are kept by.
-const RESUMED_GET_FEWER: u64 = 19;
+const RESUMED_GET_FEWER: u64 = if cfg!(boringssl_like) { 18 } else { 19 };
 
 fn a_resumed_get_stays_within_its_allocation_budget() {
     let certs = certs("resumebudget", "localhost", &["localhost"]);

@@ -246,8 +246,7 @@ fn a_passive_ccc_reading_the_close_notify_on_its_second_try_answers_none() {
     let got = look(&certs, at, Ccc::Passive, plan);
     assert_eq!(got.result, Ok(()), "{:#?}", got.seen.lines);
     // The gap was the one made: nothing on the first read, the close_notify
-    // on the second. LibreSSL's one read asks the connection again when it
-    // finds nothing, and so finds it on the first.
+    // on the second.
     let shutdown: Vec<&str> = track::untracked(|| {
         got.seen
             .lines
@@ -256,18 +255,11 @@ fn a_passive_ccc_reading_the_close_notify_on_its_second_try_answers_none() {
             .map(String::as_str)
             .collect()
     });
-    let expected: &[&str] = if cfg!(libressl) {
-        &[
-            "[SSL] SSL shutdown not sent, read -> 0",
-            "[SSL] SSL shutdown received, not sending",
-        ]
-    } else {
-        &[
-            "[SSL] SSL shutdown not sent, read -> -1",
-            "[SSL] SSL shutdown read -> 0",
-            "[SSL] SSL shutdown received, not sending",
-        ]
-    };
+    let expected = [
+        "[SSL] SSL shutdown not sent, read -> -1",
+        "[SSL] SSL shutdown read -> 0",
+        "[SSL] SSL shutdown received, not sending",
+    ];
     assert_eq!(shutdown, expected, "{:#?}", got.seen.lines);
     let cleared = server.join().unwrap();
     assert!(!cleared.goodbye, "a close_notify came");
@@ -296,14 +288,14 @@ fn an_active_ccc_answers_the_server_s_close_notify() {
 /// Active, the shutdown's first read finding no TLS record fails as
 /// OpenSSL forbids any more of its I/O: the goodbye ends there, no
 /// close_notify sent nor read for (`ossl_shutdown`), and the login goes
-/// on in clear. LibreSSL leaves what follows the record's head unread, to
-/// be taken for the start of the first reply in clear, which fails the
-/// login, as C's does.
+/// on in clear. LibreSSL and BoringSSL leave what follows the record's
+/// head unread, to be taken for the start of the first reply in clear,
+/// which fails the login, as C's does.
 fn a_ccc_whose_first_read_fails_says_nothing_more() {
     let certs = certs("ccc-garbage", "localhost", &["localhost"]);
     let (at, server) = serve_ccc(&certs, End::Garbage);
     let got = look(&certs, at, Ccc::Active, Plan::default());
-    let ends = match cfg!(libressl) {
+    let ends = match cfg!(any(libressl, boringssl)) {
         true => Err(ErrorKind::RecvError),
         false => Ok(()),
     };
@@ -316,13 +308,21 @@ fn a_ccc_whose_first_read_fails_says_nothing_more() {
             .map(String::as_str)
             .collect()
     });
-    let fatal = match cfg!(libressl) {
-        true => "[SSL] SSL shutdown, fatal recv before send: SSL_ERROR_SSL (LibreSSL/",
-        false => "[SSL] SSL shutdown, fatal recv before send: SSL_ERROR_SSL (OpenSSL/",
+    let library = if cfg!(libressl) {
+        "LibreSSL/"
+    } else if cfg!(awslc) {
+        "AWS-LC/"
+    } else if cfg!(boringssl) {
+        "BoringSSL: "
+    } else {
+        "OpenSSL/"
     };
+    let fatal = track::untracked(|| {
+        format!("[SSL] SSL shutdown, fatal recv before send: SSL_ERROR_SSL ({library}")
+    });
     assert!(
         matches!(&shutdown[..], [read, said] if *read == "[SSL] SSL shutdown not sent, read -> -1"
-            && said.starts_with(fatal)
+            && said.starts_with(&fatal)
             && said.contains("), errno ")),
         "{:#?}",
         got.seen.lines
@@ -340,8 +340,7 @@ fn a_ccc_whose_first_read_fails_says_nothing_more() {
 /// for (`ossl_shutdown`), and is taken for the first reply in clear. The first read
 /// finds nothing, held, so the close_notify is sent; its send is the
 /// eighth: the hello, the handshake's end, and the five commands in TLS.
-/// LibreSSL's is the ninth, its handshake's end two sends, and its first
-/// read finds the server's, so that the first reply is one.
+/// LibreSSL's is the ninth, its handshake's end two sends.
 ///
 /// unit2641, over a connection a CCC clears: the shutdown whose
 /// close_notify cannot be sent is over, with no read after.
@@ -363,17 +362,13 @@ fn unit2641_a_ccc_whose_close_notify_fails_to_go_reads_nothing_more() {
             .map(String::as_str)
             .collect()
     });
-    let first = match cfg!(libressl) {
-        true => "[SSL] SSL shutdown not sent, read -> 0",
-        false => "[SSL] SSL shutdown not sent, read -> -1",
-    };
     let ignored = match cfg!(libressl) {
         true => "[SSL] SSL shutdown, ignore send error: SSL_ERROR_SSL (",
         false => "[SSL] SSL shutdown, ignore send error: SSL_ERROR_SYSCALL (",
     };
     assert!(
         matches!(&shutdown[..], [read, send, ignore]
-            if *read == first
+            if *read == "[SSL] SSL shutdown not sent, read -> -1"
             && *send == "[SSL] send SSL close notify"
             && ignore.starts_with(ignored)),
         "{:#?}",
@@ -381,10 +376,7 @@ fn unit2641_a_ccc_whose_close_notify_fails_to_go_reads_nothing_more() {
     );
     // The server's close_notify, not read for, is the first reply read
     // in clear.
-    let ends = match cfg!(libressl) {
-        true => Ok(()),
-        false => Err(ErrorKind::WeirdServerReply),
-    };
+    let ends = Err(ErrorKind::WeirdServerReply);
     assert_eq!(got.result, ends, "{:#?}", got.seen.lines);
     drop(server);
 }

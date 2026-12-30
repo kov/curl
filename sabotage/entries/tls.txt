@@ -1359,3 +1359,12 @@ witness: curl-core tls::index::tests::a_refused_index_is_asked_for_again_and_a_g
         (index > 0).then(|| *self.given.get_or_init(|| index))
 --- new
         Some(*self.given.get_or_init(|| index)).filter(|i| *i > 0)
+
+=== a session made under one context handler is resumed under another
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::settings_told_apart_never_share_a_session
+--- old
+            w(out, format_args!(":CTX-{:x}", key.get()));
+--- new
+            let _ = key;
+            w(out, format_args!(":CTX-"));

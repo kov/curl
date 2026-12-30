@@ -1120,6 +1120,23 @@ fn a_session_made_under_a_context_handler_with_no_key_is_not_kept() {
     assert!(peer(|_| {}).caches());
 }
 
+/// A context handler that sets contexts up as its number names.
+struct SetsUp(usize);
+
+impl crate::handler::TlsContextHandler for SetsUp {
+    fn configure(
+        &self,
+        _: &mut crate::multi::TransferCx<'_>,
+        _: crate::tls::TlsNative<'_>,
+    ) -> Result<(), ErrorKind> {
+        Ok(())
+    }
+
+    fn setup_key(&self) -> Option<crate::handler::SetupKey> {
+        Some(crate::handler::SetupKey::new(self.0))
+    }
+}
+
 /// A peer as a connection makes it: the settings as its options, seen
 /// for the first origin or another, and only what those keep.
 fn made(settings: &TlsIdentity, first: bool) -> TryArc<TlsIdentity> {
@@ -1199,6 +1216,9 @@ fn settings_told_apart_never_share_a_session() {
         ca_cache: _,
         engine_default: _,
         session_cache: _,
+        // By the key of what its handler sets up: below. One made under a
+        // handler with none is not kept
+        // (`a_session_made_under_a_context_handler_with_no_key_is_not_kept`).
         context: _,
     } = TlsOptions::NONE;
     type Set = Box<dyn Fn(&mut TlsIdentity)>;
@@ -1248,6 +1268,15 @@ fn settings_told_apart_never_share_a_session() {
         settings.push(("ca_file", Box::new(move |i| i.options.ca_file = set(value))));
         settings.push(("ca_path", Box::new(move |i| i.options.ca_path = set(value))));
         settings.push(("ca_blob", Box::new(move |i| i.options.ca_blob = set(value))));
+    }
+    for key in [1, 2] {
+        settings.push((
+            "context",
+            Box::new(move |i| {
+                let handler = crate::handler::Handler::tls_context(SetsUp(key)).unwrap();
+                i.options.context = Some(handler);
+            }),
+        ));
     }
     settings.push((
         "the system's store",

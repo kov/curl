@@ -378,10 +378,10 @@ witness: curl-wolfssl tests::quic::a_quic_session_s_trust_is_set_up_once_before_
 file: crates/curl-wolfssl/src/wolfssl.rs
 witness: curl-wolfssl wolfssl::tests::a_context_is_fresh_for_quic_once_and_before_its_session
 --- old
-    fn ssl(&mut self) -> Result<Ssl, OutOfMemory> {
+    fn ssl_with(&mut self, index: Option<c_int>) -> Result<Ssl, OutOfMemory> {
         self.used.set(true);
 --- new
-    fn ssl(&mut self) -> Result<Ssl, OutOfMemory> {
+    fn ssl_with(&mut self, index: Option<c_int>) -> Result<Ssl, OutOfMemory> {
 
 === a protocol the peer chose against the one early data went for is taken
 file: crates/curl-wolfssl/src/session.rs
@@ -521,3 +521,12 @@ witness: curl-wolfssl wolfssl::tests::another_object_s_bio_has_no_call
     let slot = unsafe { sys::wolfSSL_get_ex_data(ssl, slot_index()?) };
 --- new
     let slot = unsafe { sys::wolfSSL_get_ex_data(ssl, 0) };
+
+=== a session with no index to keep its slot under is not made
+file: crates/curl-wolfssl/src/wolfssl.rs
+witness: curl-wolfssl wolfssl::tests::a_session_without_an_index_goes_on_and_keeps_none
+--- old
+        if let Some(index) = index {
+--- new
+        let index = index.ok_or(OutOfMemory)?;
+        {

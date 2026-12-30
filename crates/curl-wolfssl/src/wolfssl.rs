@@ -507,6 +507,16 @@ impl library::Ctx for Ctx {
     }
 
     fn ssl(&mut self) -> Result<Ssl, OutOfMemory> {
+        self.ssl_with(slot_index())
+    }
+}
+
+impl Ctx {
+    /// A session's object, its slot kept with it under `index`. With none,
+    /// the application having taken the few there are, or one this object
+    /// has no room for, the session goes on, and none is kept of it to
+    /// resume.
+    fn ssl_with(&mut self, index: Option<c_int>) -> Result<Ssl, OutOfMemory> {
         self.used.set(true);
         let slot = try_box(Slot(Cell::new(ptr::null_mut())))?;
         // SAFETY: the context, which the session object takes a reference
@@ -521,11 +531,8 @@ impl library::Ctx for Ctx {
         };
         // Where the context's callbacks find the slot, which an SSL the
         // application makes from the context has not. The application
-        // data is left alone: over QUIC it is ngtcp2's crypto's. With no
-        // index left, the application having taken the few there are, or
-        // none that this object has room for, the session goes on, and
-        // none is kept of it to resume.
-        if let Some(index) = slot_index() {
+        // data is left alone: over QUIC it is ngtcp2's crypto's.
+        if let Some(index) = index {
             // SAFETY: the session object, and its slot, alive as long as
             // it. Refused, there is nothing under the index.
             unsafe { sys::wolfSSL_set_ex_data(made.p(), index, slot.as_ptr().cast()) };
@@ -543,7 +550,10 @@ struct Slot(Cell<*mut c_void>);
 fn slot_index() -> Option<c_int> {
     static INDEX: OwnIndex = OwnIndex::new();
     let none = ptr::null();
-    // SAFETY: no functions to call back, and nothing for them.
+    // SAFETY: no functions to call back, and nothing for them. The library
+    // counts its indexes with no lock: `OwnIndex` has one of us ask at a
+    // time, but an application asking at that same moment, on another
+    // thread, is not kept out.
     INDEX.get(|| unsafe { sys::wolfSSL_get_ex_new_index(0, ptr::null_mut(), none, none, none) })
 }
 
@@ -1269,6 +1279,25 @@ mod tests {
         let mut used = Real.ctx(&method).unwrap();
         let _ssl = used.ssl().unwrap();
         assert!(used.fresh_quic().is_none(), "a session object made of it");
+    }
+
+    /// With no index to keep its slot under, or one the library refuses, a
+    /// session is made all the same, with nothing where its context's
+    /// callbacks look for the slot, and so none is kept to resume. Given
+    /// the index, it has its slot there.
+    #[test]
+    fn a_session_without_an_index_goes_on_and_keeps_none() {
+        let started = Started::new().unwrap();
+        let method = TryArc::try_new(Method::new(started).unwrap()).unwrap();
+        let own = slot_index().unwrap();
+        for (index, has) in [(Some(own), true), (None, false), (Some(c_int::MAX), false)] {
+            let mut ctx = Real.ctx(&method).unwrap();
+            let ssl = ctx.ssl_with(index).unwrap();
+            // SAFETY: the session's object, read.
+            let found = unsafe { sys::wolfSSL_get_ex_data(ssl.p(), own) };
+            let slot = ssl.slot.as_ptr().cast::<c_void>();
+            assert_eq!(found, if has { slot } else { ptr::null_mut() }, "{index:?}");
+        }
     }
 
     /// An object an application makes from a context it was lent calls

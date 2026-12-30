@@ -29,7 +29,8 @@
  * `HAVE_WOLFSSL_CTX_GENERATEECHCONFIG`).
  * Not the TLS 1.3 secret callback nor secure renegotiation, which the
  * build has neither of. */
-#if !defined(OPENSSL_EXTRA) || !defined(HAVE_EX_DATA) || !defined(HAVE_ALPN) || \
+#if !defined(OPENSSL_EXTRA) || !defined(HAVE_EX_DATA) ||                       \
+  !defined(HAVE_EX_DATA_CRYPTO) || !defined(HAVE_ALPN) ||                      \
   !defined(HAVE_SNI) || !defined(WOLFSSL_TLS13) || !defined(WOLFSSL_EARLY_DATA) || \
   !defined(KEEP_PEER_CERT) || !defined(WOLFSSL_SYS_CA_CERTS) ||                  \
   !defined(WOLFSSL_BIO_CTRL_EOF) || !defined(HAVE_ED25519) ||                 \

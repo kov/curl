@@ -3692,7 +3692,9 @@ application is handed look as they do in C, and the trace shows OpenSSL's own re
 For the length of each `SSL_*` call the BIO's data points at a slot on the stack holding the
 `TlsIo` and the call's result; the trampolines read through it, set the retry flags and note the
 peer's close; the slot is set before the call and cleared after, and the callbacks run only
-inside those calls, on that thread (the SAFETY invariant of `bio.rs`). No callback touches the
+inside those calls, on that thread (the SAFETY invariant of `bio.rs`). The context's callbacks
+find the slot on the SSL itself, under an index of curl-openssl's own (`SSL_set_ex_data`): the
+library gives the index once for the process (`tls::OwnIndex`), and it never changes. No callback touches the
 session's own fields while the `SSL_*` call holds them. The X509 store is set up at the first
 read, as C does, so the ClientHello goes out before the CA file is read (`recv(len=5) -> 81`,
 then `configuring OpenSSL's x509 trust store`). No option C does not set (read-ahead among
@@ -3767,9 +3769,11 @@ shape is GnuTLS's: the session's logic (`session.rs`, `trust.rs`) is safe code o
 trait, one method per library call `wolfssl.c` makes, implemented by `wolfssl.rs` and scripted
 by the tests (`fake.rs`). The BIO method the session objects read and write the connection
 through, a file-scope static in C made by the global init, is the `WolfSsl` value's, made by
-its `init` and held by each session object as long as it lives; its callbacks and the
-new-session callback reach the `Call` under way through a slot the BIO's data points at, set
-for that call alone. The object's application data is left to ngtcp2's crypto. The context is made at the first step in `Curl_wssl_ctx_init`'s
+its `init` and held by each session object as long as it lives; its callbacks reach the `Call`
+under way through a slot the BIO's data points at, set for that call alone, and the
+new-session callback through the same slot, kept with the object under an index of
+curl-wolfssl's own; the library has few, and with none left no session is kept. The object's application data is left to ngtcp2's crypto. The context is
+made at the first step in `Curl_wssl_ctx_init`'s
 order: the version range, the cipher list (the transfer's TLS 1.3 suites, else the library's,
 then the others, else the library's, in 4096 bytes), curves as groups, the client's
 certificate and key, the verify mode, SNI, the new-session callback, the context callback (its
@@ -4049,7 +4053,7 @@ is the connection's (`TlsOptions::session_cache`, not compared for reuse, as C):
 is looked up or kept. OpenSSL's session takes one at its first step, between SNI and ALPN,
 unless the status is to be checked (`ossl_init_session_and_alpns`: `SSL reusing session with
 ALPN '-'`, `SSL verify result: 0`, or why it was not), and keeps each session the library
-tells of (`SSL_CTX_sess_set_new_cb`, `SSL_SESS_CACHE_NO_INTERNAL`) as its DER through the BIO's
+tells of (`SSL_CTX_sess_set_new_cb`, `SSL_SESS_CACHE_NO_INTERNAL`) as its DER through the SSL's
 slot: before TLS 1.3 at the handshake's end, TLS 1.3's NewSessionTicket messages as the
 transfer reads its response. A session goes to the cache only with the check of its connection's
 peer: `OwnSessions` holds one given before it, and `Checked::new`, which alone makes a check,

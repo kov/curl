@@ -1351,3 +1351,11 @@ witness: curl-core tls::cache::tests::a_ticket_covers_what_its_check_was_asked
             TicketProof::Checked { by, host, .. } => (by != VerifiedBy::Nobody, host),
 --- new
             TicketProof::Checked { host, .. } => (true, host),
+
+=== an index a TLS library refused once is refused for good
+file: crates/curl-core/src/tls/index.rs
+witness: curl-core tls::index::tests::a_refused_index_is_asked_for_again_and_a_given_one_kept
+--- old
+        (index > 0).then(|| *self.given.get_or_init(|| index))
+--- new
+        Some(*self.given.get_or_init(|| index)).filter(|i| *i > 0)

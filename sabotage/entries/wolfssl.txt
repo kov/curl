@@ -238,15 +238,15 @@ witness: curl-wolfssl tests::quic::a_quic_session_s_trust_is_set_up_once_before_
         let _ = cx;
         Ok(())
 
-=== the session-ticket callback finds no call through the BIO
+=== the session-ticket callback finds no call under way
 file: crates/curl-wolfssl/src/wolfssl.rs
 witness: curl-ngtcp2 a_resumed_session_sends_its_get_as_early_data
 features: wolfssl
 default-features: no
 --- old
-    let bio = unsafe { sys::wolfSSL_SSL_get_rbio(ssl) };
+    let slot = unsafe { sys::wolfSSL_get_ex_data(ssl, slot_index()?) };
 --- new
-    let bio: *mut sys::WOLFSSL_BIO = ptr::null_mut();
+    let slot: *mut c_void = ptr::null_mut();
 
 === a QUIC session's BIO is never made
 file: crates/curl-wolfssl/src/session.rs
@@ -513,3 +513,11 @@ witness: curl-wolfssl tests::quic::a_quic_peer_to_be_verified_must_show_a_certif
     let shown = ssl.has_peer_cert();
 --- new
     let shown = true;
+
+=== an object an application makes is taken for a session's by its application data
+file: crates/curl-wolfssl/src/wolfssl.rs
+witness: curl-wolfssl wolfssl::tests::another_object_s_bio_has_no_call
+--- old
+    let slot = unsafe { sys::wolfSSL_get_ex_data(ssl, slot_index()?) };
+--- new
+    let slot = unsafe { sys::wolfSSL_get_ex_data(ssl, 0) };

@@ -142,8 +142,7 @@ impl TlsBackend for OpenSsl {
         let mut session = self.new_session(identity, peer, Alpn::H3, shared, true)?;
         session.make(cx, Some(setup))?;
         // The BIO is never read or written: the QUIC library carries the
-        // records. It carries what the callbacks reach, as a stream
-        // session's does.
+        // records, and OpenSSL puts one of its own in its place.
         session.attach_bio()?;
         Ok(try_box(QuicSession(session)).map_err(|OutOfMemory| ErrorKind::OutOfMemory)?)
     }
@@ -731,8 +730,7 @@ impl Session {
     }
 
     /// Give the SSL a BIO of this crate's, which reads and writes through
-    /// the layers below a stream session and carries what the callbacks
-    /// reach (`ossl_bio_cf_method_create`).
+    /// the layers below a stream session (`ossl_bio_cf_method_create`).
     fn attach_bio(&mut self) -> Result<(), ErrorKind> {
         let ssl = self.ssl();
         let method = Method::new().ok_or(ErrorKind::OutOfMemory)?;
@@ -820,7 +818,7 @@ impl Session {
         // QUIC's records are not TLS's, which the trace reads.
         if io.debugs() && !self.quic {
             // SAFETY: the context, and a callback of the library's
-            // signature, which reaches only the BIO's slot.
+            // signature, which reaches only the slot kept with the SSL.
             unsafe { ffi::SSL_CTX_set_msg_callback(ctx.as_ptr(), Some(bio::trace)) };
         }
         let mut ctx_options = openssl_sys::SSL_OP_ALL
@@ -971,7 +969,7 @@ impl Session {
         #[cfg(not(libressl))]
         if self.keylog.as_deref().is_some_and(KeyLog::enabled) {
             // SAFETY: the context, and a callback of the library's
-            // signature, which reaches only the BIO's slot.
+            // signature, which reaches only the slot kept with the SSL.
             unsafe { openssl_sys::SSL_CTX_set_keylog_callback(c, Some(bio::keylog_line)) };
         }
         // The sessions the peer gives are told of, and kept by the
@@ -981,7 +979,7 @@ impl Session {
         // SAFETY: the context, and a plain value.
         unsafe { openssl_sys::SSL_CTX_set_session_cache_mode(c, mode) };
         // SAFETY: the context, and a callback of the library's signature,
-        // which reaches only the BIO's slot.
+        // which reaches only the slot kept with the SSL.
         unsafe { openssl_sys::SSL_CTX_sess_set_new_cb(c, Some(bio::new_session)) };
         // The application's turn at the context (`ssl_fsslctx`), made
         // whole first, its trust store too (C's #11800).
@@ -999,6 +997,9 @@ impl Session {
             ));
         };
         self.objs.ssl = Some(Held::Own(Ssl(ssl)));
+        if !bio::make_room(ssl) {
+            return Err(ErrorKind::OutOfMemory);
+        }
         // The status cannot be asked for where C has no OCSP (`cert_status`).
         #[cfg(not(no_ocsp))]
         if options.verify_status {
@@ -1771,7 +1772,7 @@ unsafe fn peer_signature_nid(ssl: NonNull<SSL>) -> c_int {
 /// itself (`ossl_connect_step1`): from OpenSSL a reference for each end
 /// (`HAVE_SSL_SET0_WBIO`), the second taken here; from LibreSSL, which has
 /// no `SSL_set0_wbio`, both ends at once on the one reference.
-fn set_bio(ssl: NonNull<SSL>, bio: NonNull<openssl_sys::BIO>) {
+pub(crate) fn set_bio(ssl: NonNull<SSL>, bio: NonNull<openssl_sys::BIO>) {
     #[cfg(not(libressl))]
     {
         // SAFETY: a BIO just made.
@@ -2290,7 +2291,7 @@ impl DriveCall for Check<'_> {
             }
         };
         // SAFETY: a `Check` lives only inside `drive`'s call, whose slot
-        // is the SSL's BIO's while it runs, on this thread.
+        // is kept with the SSL while it runs, on this thread.
         unsafe { bio::with_cx(ssl, check) }
     }
 

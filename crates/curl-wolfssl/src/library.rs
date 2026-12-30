@@ -214,9 +214,9 @@ pub(crate) trait Ctx: Send {
     /// alone, lent to the QUIC library to write its connection into.
     fn lend<'a>(&'a mut self, ssl: &'a mut Self::Ssl) -> curl_core::tls::LentQuicTls<'a>;
 
-    /// The session's object (`wolfSSL_new`); none out of memory. Its
-    /// callbacks reach the call under way once it has its BIO
-    /// (`Ssl::bio`).
+    /// The session's object (`wolfSSL_new`); none out of memory. The
+    /// context's callbacks reach the call under way through it, and its
+    /// BIO's once it has one (`Ssl::bio`).
     fn ssl(&mut self) -> Result<Self::Ssl, OutOfMemory>;
 }
 
@@ -310,8 +310,8 @@ pub(crate) trait Ssl: Send {
     /// parameters sent at RFC 9000's code point.
     fn quic_codepoint(&mut self);
     /// `wolfSSL_BIO_new` of the connection's method and `wolfSSL_set_bio`:
-    /// the session reads and writes through the call under way, and its
-    /// callbacks find that call through the BIO; none out of memory. A
+    /// the session reads and writes through the call under way, which the
+    /// BIO's callbacks find through it; none out of memory. A
     /// QUIC session never reads or writes through it.
     fn bio(&mut self) -> Result<(), OutOfMemory>;
     /// Run `op`, a call into the QUIC library that drives the session,

@@ -187,7 +187,15 @@ unsafe extern "C" {
 
     pub(crate) fn wolfSSL_new(ctx: *mut WOLFSSL_CTX) -> *mut WOLFSSL;
     pub(crate) fn wolfSSL_free(ssl: *mut WOLFSSL);
-    pub(crate) fn wolfSSL_SSL_get_rbio(ssl: *const WOLFSSL) -> *mut WOLFSSL_BIO;
+    pub(crate) fn wolfSSL_get_ex_new_index(
+        argl: c_long,
+        argp: *mut c_void,
+        new: *const c_void,
+        dup: *const c_void,
+        free: *const c_void,
+    ) -> c_int;
+    pub(crate) fn wolfSSL_get_ex_data(ssl: *const WOLFSSL, idx: c_int) -> *mut c_void;
+    pub(crate) fn wolfSSL_set_ex_data(ssl: *mut WOLFSSL, idx: c_int, data: *mut c_void) -> c_int;
     pub(crate) fn wolfSSL_set_quic_use_legacy_codepoint(ssl: *mut WOLFSSL, use_legacy: c_int);
     pub(crate) fn wolfSSL_d2i_SSL_SESSION(
         session: *mut *mut WOLFSSL_SESSION,

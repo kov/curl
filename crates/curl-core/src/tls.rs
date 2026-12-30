@@ -39,6 +39,7 @@ pub use checked::{
     Checked, LibraryAnswer, NamedBy, PeerEvidence, PeerName, Residual, Residuals, StatusBy,
     StatusProof, VerifiedBy,
 };
+pub use index::OwnIndex;
 pub use keylog::{KeyLog, SharedKeyLog};
 pub use store::StoreCache;
 
@@ -46,6 +47,7 @@ pub(crate) mod blocked;
 pub(crate) mod cache;
 pub mod checked;
 pub mod hostcheck;
+mod index;
 mod keylog;
 pub mod pin;
 mod store;

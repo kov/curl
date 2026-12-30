@@ -722,3 +722,11 @@ witness: curl-openssl bytes_past_a_body_are_not_the_next_transfer_s
         if self.flags.input_pending {
             return true;
         }
+
+=== an SSL an application makes is taken for a session's by its application data
+file: crates/curl-openssl/src/bio.rs
+witness: curl-openssl bio::tests::another_ssl_has_no_slot
+--- old
+    let slot = unsafe { ffi::SSL_get_ex_data(ssl, slot_index()?) };
+--- new
+    let slot = unsafe { ffi::SSL_get_ex_data(ssl, 0) };

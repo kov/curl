@@ -5,7 +5,8 @@
 //! way.
 //!
 //! For the length of each call into the library that may read or write
-//! (`call`), the BIO's data points at a `Slot` on the caller's stack: the
+//! (`call`), the data of the BIO, and the SSL's under an index of this
+//! module's own (`slot_index`), point at a `Slot` on the caller's stack: the
 //! call's `TlsIo`, the session's flags the callbacks keep, what the last
 //! read or write below came to, and the trust store to set up before the
 //! peer's first bytes. The pointer is set before the call and cleared
@@ -19,7 +20,7 @@ use core::ptr::{self, NonNull};
 
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{KeyLog, PeerUntil, TlsCx, TlsIo, TlsWay};
+use curl_core::tls::{KeyLog, OwnIndex, PeerUntil, TlsCx, TlsIo, TlsWay};
 use openssl_sys::{BIO, BIO_METHOD, SSL, SSL_SESSION};
 // The method's setters, under openssl-sys's names for OpenSSL's, and the
 // forks' own from their headers.
@@ -168,11 +169,37 @@ impl Drop for Method {
     }
 }
 
+/// The index an SSL keeps the slot of the call under way on it under,
+/// which nothing else uses; none if the library has none to give now. The callbacks of a context are called for every SSL made
+/// from it, one an application makes of the context it was lent among
+/// them, which has nothing there whatever its BIO is.
+fn slot_index() -> Option<c_int> {
+    static INDEX: OwnIndex = OwnIndex::new();
+    INDEX.get(ffi::ssl_ex_new_index)
+}
+
+/// Keep `slot`, or null, with `ssl`; whether there was memory for it,
+/// which there is once it has kept one.
+fn keep_slot(ssl: NonNull<SSL>, slot: *mut c_void) -> bool {
+    let Some(index) = slot_index() else {
+        return false;
+    };
+    // SAFETY: the session's SSL, and an index of this module's own.
+    unsafe { ffi::SSL_set_ex_data(ssl.as_ptr(), index, slot) == 1 }
+}
+
+/// Make room in `ssl` for the slot of each `call` on it; false if there
+/// is no memory for it.
+pub(crate) fn make_room(ssl: NonNull<SSL>) -> bool {
+    keep_slot(ssl, ptr::null_mut())
+}
+
 /// Run `op`, a call into the library on `ssl`, with `slot` as what its
 /// BIO and its trace reach: set before, cleared after.
 ///
-/// `ssl`'s read BIO must be one of a `Method`'s, its data unset outside
-/// `call`; `op` must not reach `slot` itself.
+/// `ssl` must have room for it (`make_room`), and over a stream its read
+/// BIO be one of a `Method`'s, its data unset outside `call`; `op` must
+/// not reach `slot` itself.
 pub(crate) fn call<R>(
     ssl: NonNull<SSL>,
     slot: &mut Slot<'_, '_>,
@@ -189,17 +216,31 @@ pub(crate) fn call_lent<R>(
     slot: &mut Slot<'_, '_>,
     op: impl FnOnce(LentSlot) -> R,
 ) -> R {
-    // SAFETY: the session's SSL, alive while the session is; its read
-    // BIO is its write BIO, one of a `Method`'s.
-    let bio = unsafe { openssl_sys::SSL_get_rbio(ssl.as_ptr()) };
-    assert!(!bio.is_null(), "a session's SSL has its BIO");
+    // A QUIC session's BIO is what its library made it, and carries
+    // nothing.
+    let bio = match slot.io {
+        Reach::Stream(_) => {
+            // SAFETY: the session's SSL, alive while the session is; its
+            // read BIO is its write BIO, one of a `Method`'s.
+            let bio = unsafe { openssl_sys::SSL_get_rbio(ssl.as_ptr()) };
+            Some(NonNull::new(bio).expect("a session's SSL has its BIO"))
+        }
+        Reach::Quic(_) => None,
+    };
     let p = NonNull::from(slot);
-    // SAFETY: the slot outlives the call; the callbacks read it only
-    // during `op`, and nothing else uses it until `op` returns.
-    unsafe { openssl_sys::BIO_set_data(bio, p.as_ptr().cast()) };
+    // The slot outlives the call; the callbacks read it only during `op`,
+    // and nothing else uses it until `op` returns.
+    assert!(keep_slot(ssl, p.as_ptr().cast()), "room was made for it");
+    if let Some(bio) = bio {
+        // SAFETY: the session's BIO, and the slot as above.
+        unsafe { openssl_sys::BIO_set_data(bio.as_ptr(), p.as_ptr().cast()) };
+    }
     let r = op(LentSlot(p.cast()));
-    // SAFETY: as above; no callback runs after `op` returns.
-    unsafe { openssl_sys::BIO_set_data(bio, ptr::null_mut()) };
+    if let Some(bio) = bio {
+        // SAFETY: as above; no callback runs after `op` returns.
+        unsafe { openssl_sys::BIO_set_data(bio.as_ptr(), ptr::null_mut()) };
+    }
+    assert!(keep_slot(ssl, ptr::null_mut()), "room was made for it");
     r
 }
 
@@ -239,19 +280,16 @@ unsafe fn slot_of<'r>(bio: *mut BIO) -> Option<&'r mut Slot<'r, 'r>> {
     unsafe { data.cast::<Slot<'r, 'r>>().as_mut() }
 }
 
-/// The slot of the call under way on `ssl`, from its read BIO's data.
+/// The slot of the call under way on `ssl`; none for an SSL that is not a
+/// session's.
 ///
 /// # Safety
-/// As `slot_of`: only from a callback of the library on `ssl`, whose read
-/// BIO is a `Method`'s.
+/// As `slot_of`: only from a callback of the library on `ssl`.
 unsafe fn slot_of_ssl<'r>(ssl: *const SSL) -> Option<&'r mut Slot<'r, 'r>> {
-    // SAFETY: the SSL the library calls back for.
-    let bio = unsafe { openssl_sys::SSL_get_rbio(ssl) };
-    if bio.is_null() {
-        return None;
-    }
-    // SAFETY: as the caller says; outside a call the data is unset.
-    unsafe { slot_of(bio) }
+    // SAFETY: the SSL the library calls back for, read.
+    let slot = unsafe { ffi::SSL_get_ex_data(ssl, slot_index()?) };
+    // SAFETY: as `slot_of`: a `Slot` that `call` kept there, or null.
+    unsafe { slot.cast::<Slot<'r, 'r>>().as_mut() }
 }
 
 /// Run `f` with the transfer the call under way on `ssl` reaches.
@@ -528,15 +566,9 @@ pub(crate) unsafe extern "C" fn trace(
     ssl: *mut SSL,
     _arg: *mut c_void,
 ) {
-    // SAFETY: the SSL the library calls back for, whose read BIO is a
-    // `Method`'s.
-    let bio = unsafe { openssl_sys::SSL_get_rbio(ssl) };
-    if bio.is_null() {
-        return;
-    }
     // SAFETY: the library traces only during a call into it on `ssl`;
-    // outside one the BIO has no slot and nothing is traced.
-    let Some(slot) = (unsafe { slot_of(bio) }) else {
+    // outside one there is no slot and nothing is traced.
+    let Some(slot) = (unsafe { slot_of_ssl(ssl) }) else {
         return;
     };
     if !slot.io.cx().debugs() || !(direction == 0 || direction == 1) {
@@ -589,4 +621,38 @@ pub(crate) unsafe extern "C" fn trace(
         ));
     }
     slot.io.cx().record(way, bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An SSL an application makes from a context it was lent calls back
+    /// as a session's does: neither its BIO's data nor its application
+    /// data is taken for a slot.
+    #[test]
+    fn another_ssl_has_no_slot() {
+        crate::sys::ready().unwrap();
+        // SAFETY: the library's static method.
+        let method = unsafe { openssl_sys::TLS_method() };
+        // SAFETY: as above.
+        let ctx = unsafe { openssl_sys::SSL_CTX_new(method) };
+        // SAFETY: the context just made.
+        let ssl = NonNull::new(unsafe { openssl_sys::SSL_new(ctx) }).unwrap();
+        let method = Method::new().unwrap();
+        let bio = method.bio().unwrap();
+        let mut theirs = [ptr::dangling_mut::<c_void>(); 4];
+        let data = (&raw mut theirs).cast::<c_void>();
+        // SAFETY: the BIO, whose data nothing reads.
+        unsafe { openssl_sys::BIO_set_data(bio.as_ptr(), data) };
+        crate::ssl::set_bio(ssl, bio);
+        // SAFETY: the SSL, and the application data's index.
+        unsafe { ffi::SSL_set_ex_data(ssl.as_ptr(), 0, data) };
+        // SAFETY: the SSL, on which no call is under way.
+        assert!(unsafe { slot_of_ssl(ssl.as_ptr()) }.is_none());
+        // SAFETY: made above, freed once, its BIO with it.
+        unsafe { openssl_sys::SSL_free(ssl.as_ptr()) };
+        // SAFETY: made above, freed once.
+        unsafe { openssl_sys::SSL_CTX_free(ctx) };
+    }
 }

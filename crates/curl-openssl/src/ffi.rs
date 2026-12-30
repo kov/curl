@@ -353,6 +353,51 @@ pub(crate) const V_ASN1_NEG_INTEGER: c_int = 2 | 0x100;
 /// XN_FLAG_FN_SN`.
 pub(crate) const XN_FLAG_ONELINE: c_ulong = 0x317 | 8 | (2 << 16) | (1 << 23);
 
+/// `CRYPTO_EX_INDEX_SSL` (`crypto.h`).
+#[cfg(ossl3)]
+pub(crate) const CRYPTO_EX_INDEX_SSL: c_int = 0;
+
+/// A new index of data to keep with an SSL, no function called for it
+/// (`SSL_get_ex_new_index`, a macro in OpenSSL 3); negative if there is
+/// none to give.
+pub(crate) fn ssl_ex_new_index() -> c_int {
+    let (nothing, none) = (core::ptr::null_mut(), core::ptr::null());
+    #[cfg(ossl3)]
+    // SAFETY: no functions to call back, and nothing for them.
+    unsafe {
+        CRYPTO_get_ex_new_index(CRYPTO_EX_INDEX_SSL, 0, nothing, none, none, none)
+    }
+    #[cfg(not(ossl3))]
+    // SAFETY: as above.
+    unsafe {
+        SSL_get_ex_new_index(0, nothing, none, none, none)
+    }
+}
+
+// SAFETY: each declaration is the libraries' headers', the functions
+// given to the first two, of which none ever is, as plain pointers.
+unsafe extern "C" {
+    #[cfg(ossl3)]
+    fn CRYPTO_get_ex_new_index(
+        class: c_int,
+        argl: c_long,
+        argp: *mut c_void,
+        new: *const c_void,
+        dup: *const c_void,
+        free: *const c_void,
+    ) -> c_int;
+    #[cfg(not(ossl3))]
+    fn SSL_get_ex_new_index(
+        argl: c_long,
+        argp: *mut c_void,
+        new: *const c_void,
+        dup: *const c_void,
+        free: *const c_void,
+    ) -> c_int;
+    pub(crate) fn SSL_get_ex_data(ssl: *const SSL, index: c_int) -> *mut c_void;
+    pub(crate) fn SSL_set_ex_data(ssl: *mut SSL, index: c_int, data: *mut c_void) -> c_int;
+}
+
 /// `BIO_TYPE_MEM` (`bio.h`): `1 | BIO_TYPE_SOURCE_SINK`.
 pub(crate) const BIO_TYPE_MEM: c_int = 1 | 0x0400;
 

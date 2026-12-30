@@ -1,7 +1,7 @@
 //! The library's calls, as `library.rs`'s traits ask them: the context,
 //! the session's object, the BIO it reads and writes the connection
 //! through, the store of certificates, and the callbacks that reach the
-//! call under way through the BIO; and a QUIC session's calls driven by
+//! call under way through the BIO or the object; and a QUIC session's calls driven by
 //! the QUIC library, whose crypto has the session's application data.
 
 #![allow(unsafe_code)]
@@ -12,7 +12,9 @@ use core::ptr::{self, NonNull};
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, DriveCall, FreshQuicTls, PeerUntil, TlsCx, TlsKind, TlsNative};
+use curl_core::tls::{
+    Checked, DriveCall, FreshQuicTls, OwnIndex, PeerUntil, TlsCx, TlsKind, TlsNative,
+};
 
 use crate::library::{
     self, AlpnGot, Call, FileType, Moved, NewSession, NoCtx, PeerKey, Rc, Resume, Tls12Keys, Words,
@@ -512,19 +514,50 @@ impl library::Ctx for Ctx {
         let ssl = unsafe { sys::wolfSSL_new(self.p()) };
         let ssl = NonNull::new(ssl).ok_or(OutOfMemory)?;
         let slot = NonNull::from(Box::leak(slot));
-        // The application data is left alone: over QUIC it is ngtcp2's
-        // crypto's, and the callbacks find the slot through the BIO.
-        Ok(Ssl {
+        let made = Ssl {
             ssl,
             slot,
             method: self.method.clone(),
-        })
+        };
+        // Where the context's callbacks find the slot, which an SSL the
+        // application makes from the context has not. The application
+        // data is left alone: over QUIC it is ngtcp2's crypto's. With no
+        // index left, the application having taken the few there are, or
+        // none that this object has room for, the session goes on, and
+        // none is kept of it to resume.
+        if let Some(index) = slot_index() {
+            // SAFETY: the session object, and its slot, alive as long as
+            // it. Refused, there is nothing under the index.
+            unsafe { sys::wolfSSL_set_ex_data(made.p(), index, slot.as_ptr().cast()) };
+        }
+        Ok(made)
     }
 }
 
 /// What the callbacks of the call under way reach: the `Call`, or null
 /// between calls.
 struct Slot(Cell<*mut c_void>);
+
+/// The index a session's object keeps its slot under, which nothing else
+/// uses; none if the library has none to give, of the few it has.
+fn slot_index() -> Option<c_int> {
+    static INDEX: OwnIndex = OwnIndex::new();
+    let none = ptr::null();
+    // SAFETY: no functions to call back, and nothing for them.
+    INDEX.get(|| unsafe { sys::wolfSSL_get_ex_new_index(0, ptr::null_mut(), none, none, none) })
+}
+
+/// The call under way on `ssl`; none for an object that is not a
+/// session's, as one an application makes from a context it was lent.
+///
+/// # Safety
+/// As `call_of`: only from a callback of the library on `ssl`.
+unsafe fn call_of_ssl<'r>(ssl: *const sys::WOLFSSL) -> Option<&'r mut Call<'r, 'r>> {
+    // SAFETY: the object the library calls back for, read.
+    let slot = unsafe { sys::wolfSSL_get_ex_data(ssl, slot_index()?) };
+    // SAFETY: as the caller says: the slot `Ctx::ssl` kept there, or null.
+    unsafe { call_of(slot) }
+}
 
 /// A session's object, freed as it goes, with its BIO.
 pub(crate) struct Ssl {
@@ -789,16 +822,8 @@ unsafe extern "C" fn new_session(
     ssl: *mut sys::WOLFSSL,
     session: *mut sys::WOLFSSL_SESSION,
 ) -> c_int {
-    // SAFETY: the library's session object; its BIO, or null before it
-    // has one.
-    let bio = unsafe { sys::wolfSSL_SSL_get_rbio(ssl) };
-    if bio.is_null() {
-        return 0;
-    }
-    // SAFETY: the session's BIO, whose data is the slot.
-    let data = unsafe { sys::wolfSSL_BIO_get_data(bio) };
     // SAFETY: called back during `with_call` or `drive`.
-    let Some(call) = (unsafe { call_of(data) }) else {
+    let Some(call) = (unsafe { call_of_ssl(ssl) }) else {
         return 0;
     };
     if session.is_null() {
@@ -1244,5 +1269,32 @@ mod tests {
         let mut used = Real.ctx(&method).unwrap();
         let _ssl = used.ssl().unwrap();
         assert!(used.fresh_quic().is_none(), "a session object made of it");
+    }
+
+    /// An object an application makes from a context it was lent calls
+    /// back as a session's does: its BIO's data is not taken for a slot,
+    /// nor is its application data.
+    #[test]
+    fn another_object_s_bio_has_no_call() {
+        let started = Started::new().unwrap();
+        let method = TryArc::try_new(Method::new(started).unwrap()).unwrap();
+        let mut ctx = Real.ctx(&method).unwrap();
+        let _own = ctx.ssl().unwrap();
+        // SAFETY: the context.
+        let ssl = unsafe { sys::wolfSSL_new(ctx.p()) };
+        // SAFETY: the method, alive past the BIO.
+        let bio = unsafe { sys::wolfSSL_BIO_new(method.0.as_ptr()) };
+        let mut theirs = [ptr::dangling_mut::<c_void>(); 4];
+        let data = (&raw mut theirs).cast::<c_void>();
+        // SAFETY: the BIO, whose data nothing reads.
+        unsafe { sys::wolfSSL_BIO_set_data(bio, data) };
+        // SAFETY: the object, which takes the BIO over.
+        unsafe { sys::wolfSSL_set_bio(ssl, bio, bio) };
+        // SAFETY: the object; the application data's index.
+        unsafe { sys::wolfSSL_set_ex_data(ssl, 0, data) };
+        // SAFETY: the object, on which no call is under way.
+        assert!(unsafe { call_of_ssl(ssl) }.is_none());
+        // SAFETY: made above, freed once, its BIO with it.
+        unsafe { sys::wolfSSL_free(ssl) };
     }
 }

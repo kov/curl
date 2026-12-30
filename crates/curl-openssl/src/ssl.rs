@@ -2252,7 +2252,7 @@ struct Check<'s> {
     kind: TlsPeerKind,
     offered: Option<x509::Offered>,
     /// The slot of the call, reached by the callbacks of each packet
-    /// without the BIO's data being asked for.
+    /// without what the SSL keeps being asked for.
     slot: Option<bio::LentSlot>,
 }
 

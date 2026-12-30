@@ -3694,8 +3694,8 @@ For the length of each `SSL_*` call the BIO's data points at a slot on the stack
 peer's close; the slot is set before the call and cleared after, and the callbacks run only
 inside those calls, on that thread (the SAFETY invariant of `bio.rs`). The context's callbacks
 find the slot on the SSL itself, under an index of curl-openssl's own (`SSL_set_ex_data`): the
-library gives the index once for the process (`tls::OwnIndex`), and it never changes. No callback touches the
-session's own fields while the `SSL_*` call holds them. The X509 store is set up at the first
+library gives the index once for the process (`tls::OwnIndex`), and it never changes. No callback
+touches the session's own fields while the `SSL_*` call holds them. The X509 store is set up at the first
 read, as C does, so the ClientHello goes out before the CA file is read (`recv(len=5) -> 81`,
 then `configuring OpenSSL's x509 trust store`). No option C does not set (read-ahead among
 them), so the record pattern is the same library's on both legs. `ERR_clear_error` precedes
@@ -3772,8 +3772,9 @@ through, a file-scope static in C made by the global init, is the `WolfSsl` valu
 its `init` and held by each session object as long as it lives; its callbacks reach the `Call`
 under way through a slot the BIO's data points at, set for that call alone, and the
 new-session callback through the same slot, kept with the object under an index of
-curl-wolfssl's own; the library has few, and with none left no session is kept. The object's application data is left to ngtcp2's crypto. The context is
-made at the first step in `Curl_wssl_ctx_init`'s
+curl-wolfssl's own; the library has few, and with none left no session is kept. The object's
+application data is left to ngtcp2's crypto. The context is made at the first step in
+`Curl_wssl_ctx_init`'s
 order: the version range, the cipher list (the transfer's TLS 1.3 suites, else the library's,
 then the others, else the library's, in 4096 bytes), curves as groups, the client's
 certificate and key, the verify mode, SNI, the new-session callback, the context callback (its

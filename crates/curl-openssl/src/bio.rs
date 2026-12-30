@@ -104,7 +104,8 @@ impl<'a> Reach<'_, 'a> {
     }
 }
 
-/// What the BIO's callbacks reach during one call into the library.
+/// What the callbacks of the BIO and of the context reach during one call
+/// into the library.
 pub(crate) struct Slot<'s, 'a> {
     pub(crate) io: Reach<'s, 'a>,
     pub(crate) flags: &'s mut Flags,
@@ -170,9 +171,10 @@ impl Drop for Method {
 }
 
 /// The index an SSL keeps the slot of the call under way on it under,
-/// which nothing else uses; none if the library has none to give now. The callbacks of a context are called for every SSL made
-/// from it, one an application makes of the context it was lent among
-/// them, which has nothing there whatever its BIO is.
+/// which nothing else uses; none if the library has none to give now. The
+/// callbacks of a context are called for every SSL made from it, one an
+/// application makes of the context it was lent among them, which has
+/// nothing there whatever its BIO is.
 fn slot_index() -> Option<c_int> {
     static INDEX: OwnIndex = OwnIndex::new();
     INDEX.get(ffi::ssl_ex_new_index)
@@ -194,8 +196,9 @@ pub(crate) fn make_room(ssl: NonNull<SSL>) -> bool {
     keep_slot(ssl, ptr::null_mut())
 }
 
-/// Run `op`, a call into the library on `ssl`, with `slot` as what its
-/// BIO and its trace reach: set before, cleared after.
+/// Run `op`, a call into the library on `ssl`, with `slot` as what the
+/// callbacks of its BIO and of its context reach: set before, cleared
+/// after.
 ///
 /// `ssl` must have room for it (`make_room`), and over a stream its read
 /// BIO be one of a `Method`'s, its data unset outside `call`; `op` must
@@ -245,7 +248,7 @@ pub(crate) fn call_lent<R>(
 }
 
 /// The slot of a call under way, as `call_lent` lends it to its `op`:
-/// reached without asking the library for the BIO and its data, which a
+/// reached without asking the library for what the SSL keeps, which a
 /// QUIC library's callbacks would ask for each event of each packet.
 #[derive(Clone, Copy)]
 pub(crate) struct LentSlot(NonNull<Slot<'static, 'static>>);

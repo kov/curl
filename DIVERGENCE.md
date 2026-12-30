@@ -1555,8 +1555,8 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
 - **A connection whose protocol is mid-exchange is closed, not kept.** As a request ends, its
   connection is asked where its exchange stands (`LineConn::rest`). One with a ping-pong
   command partly sent or its reply owed, or an SSH state machine short of its stop, closes,
-  whichever exit left it so. C keeps such a connection unless that exit called `connclose`, so a later transfer takes it on with the old exchange's bytes still
-  to come. One such exit is a progress handler's abort while SSH's DONE waits:
+  whichever exit left it so. C keeps such a connection unless that exit called `connclose`, so a
+  later transfer takes it on with the old exchange's bytes still to come. One such exit is a progress handler's abort while SSH's DONE waits:
   `ssh_block_statemach` returns on `Curl_pgrsCheck`'s failure without `connclose`. A libssh2
   connection whose host key was refused is another: its machine stops at `SSH_SESSION_FREE`
   with the session live, and C, leaving it unmarked, terminates it only for the request being

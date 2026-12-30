@@ -437,7 +437,7 @@ witness: curl-core proto::ssh::libssh2::tests::an_end_keeps_its_first_failure
 --- new
             next
 
-=== a libssh2 call that failed without saying why reads as gone well
+=== an SCP channel that did not open without saying why fails as another failure
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
 --- old
